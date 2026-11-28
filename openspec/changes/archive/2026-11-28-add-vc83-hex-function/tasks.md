@@ -10,5 +10,5 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Run `make test && make expect_test` in `submodules/vc83basic` and verify all existing unit and expect tests pass with zero regressions.
+- [x] 3.1 Run `make test && make expect_test` in `submodules/vc83basic` and verify all existing unit and expect tests pass with zero regressions.
 - [x] 3.2 Run `vc83_sim` with the rebuilt `basic_vc83_serial` binary (via the simulator automation interface) and verify all spec scenarios: `HEX$(0)` -> `"0"`, `HEX$(10)` -> `"A"`, `HEX$(10, 2)` -> `"0A"`, `HEX$(0, 2)` -> `"00"`, `HEX$(255)` -> `"FF"`, `HEX$(1034)` -> `"40A"`, `HEX$(1034, 4)` -> `"040A"`, `HEX$(1034, 2)` -> `"40A"`, `HEX$(10, 0)` -> `"A"`, `HEX$(10, 6)` -> `"00000A"`, `HEX$(10.9)` -> `"A"`, `HEX$(65535)` -> `"FFFF"`, `HEX$(-1)` -> `"FFFF"`, `HEX$(70000)` -> `ERR: RANGE`, `HEX$(10, -1)` / `HEX$(10, 256)` -> `ERR: RANGE`, `HEX$()` / `HEX$(1,2,3)` -> `ERR: SYNTAX`, `HEX$("A")` / `HEX$(10,"2")` -> `ERR: TYPE`, and `LIST`/`RUN` of `10 PRINT "$"&HEX$(10,2)` -> `$0A`.
