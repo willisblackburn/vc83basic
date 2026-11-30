@@ -146,8 +146,8 @@ TOK_MOVE        = $6A
 TOK_SETCOLOR    = $6B
 TOK_SOURCE      = $6C
 TOK_SYNC        = $6D
-TOK_POKE24      = $6E
-TOK_POKEW24     = $6F
+TOK_POKE20      = $6E
+TOK_POKEW20     = $6F
 TOK_SPIWRITE    = $70
 TOK_I2CWRITE    = $71
 TOK_PORTDIR     = $72
@@ -165,8 +165,8 @@ TOK_CONTROL     = $7D
 
 TOK_LOCATE      = $9A
 TOK_STRING_S    = $9B
-TOK_PEEK24      = $9C
-TOK_PEEKW24     = $9D
+TOK_PEEK20      = $9C
+TOK_PEEKW20     = $9D
 TOK_SPACE_S     = $9E
 TOK_PORT        = $9F
 TOK_PORTADC     = $A0
@@ -197,8 +197,8 @@ TOK_HEX_S       = $A4
 :       name_table_entry "SETCOLOR"
 :       name_table_entry "SOURCE"
 :       name_table_entry "SYNC"
-:       name_table_entry "POKE24"
-:       name_table_entry "POKEW24"
+:       name_table_entry "POKE20"
+:       name_table_entry "POKEW20"
 KEYWORD_BLOCK_7_OFFSET = keyword_counter
 :       name_table_entry "SPIWRITE"
 :       name_table_entry "I2CWRITE"
@@ -231,8 +231,8 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         .byte   <(exec_setcolor-1)
         .byte   <(exec_source-1)
         .byte   <(exec_sync-1)
-        .byte   <(exec_poke24-1)
-        .byte   <(exec_pokew24-1)
+        .byte   <(exec_poke20-1)
+        .byte   <(exec_pokew20-1)
         .byte   <(exec_spiwrite-1)
         .byte   <(exec_i2cwrite-1)
         .byte   <(exec_portdir-1)
@@ -264,8 +264,8 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         .byte   >(exec_setcolor-1)
         .byte   >(exec_source-1)
         .byte   >(exec_sync-1)
-        .byte   >(exec_poke24-1)
-        .byte   >(exec_pokew24-1)
+        .byte   >(exec_poke20-1)
+        .byte   >(exec_pokew20-1)
         .byte   >(exec_spiwrite-1)
         .byte   >(exec_i2cwrite-1)
         .byte   >(exec_portdir-1)
@@ -290,7 +290,7 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)          ; DRAWTO, FILLTO
         .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)          ; MOVE, SETCOLOR
         .byte   PROLOG_POP_STRING | (PROLOG_POP_INT << 4)       ; SOURCE, SYNC
-        .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)          ; POKE24, POKEW24
+        .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)          ; POKE20, POKEW20
         .byte   PROLOG_POP_STRING | (PROLOG_POP_STRING << 4)    ; SPIWRITE, I2CWRITE
         .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)          ; PORTDIR, SPICLOSE
         .byte   PROLOG_POP_INT | (PROLOG_POP_STRING << 4)       ; I2CCLOSE, EXEC
@@ -312,7 +312,7 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         BRANCH_IF TOK_SETCOLOR, pvm_setcolor
         BRANCH_IF TOK_SOURCE, pvm_expression
         BRANCH_IF TOK_SYNC, pvm_expression
-        BRANCH_IF_RANGE TOK_POKE24, 5, pvm_arg_2
+        BRANCH_IF_RANGE TOK_POKE20, 5, pvm_arg_2
         BRANCH_IF_RANGE TOK_SPICLOSE, 3, pvm_expression
         BRANCH_IF_RANGE TOK_PORTWRITE, 2, pvm_i2copen
         BRANCH_IF TOK_SPIOPEN, pvm_spiopen
@@ -416,8 +416,8 @@ pvm_hex_fun:
 .macro extension_function_keywords
 :       name_table_entry "LOCATE"
 :       name_table_entry "STRING$"
-:       name_table_entry "PEEK24"
-:       name_table_entry "PEEKW24"
+:       name_table_entry "PEEK20"
+:       name_table_entry "PEEKW20"
 :       name_table_entry "SPACE$"
 :       name_table_entry "PORT"
 KEYWORD_BLOCK_A_OFFSET = keyword_counter
@@ -432,7 +432,7 @@ KEYWORD_BLOCK_A_OFFSET = keyword_counter
 .macro extension_pvm_functions
         BRANCH_IF TOK_LOCATE, pvm_locate
         BRANCH_IF TOK_STRING_S, pvm_fun_2
-        BRANCH_IF_RANGE TOK_PEEK24, 5, pvm_fun_1
+        BRANCH_IF_RANGE TOK_PEEK20, 5, pvm_fun_1
         BRANCH_IF_RANGE TOK_SPI_S, 2, pvm_spi_fun
         BRANCH_IF TOK_BUF_S, pvm_buf_fun
         BRANCH_IF TOK_HEX_S, pvm_hex_fun
@@ -441,8 +441,8 @@ KEYWORD_BLOCK_A_OFFSET = keyword_counter
 .macro extension_function_vectors_l
         .byte   <(fun_locate-1)
         .byte   <(fun_string_s-1)
-        .byte   <(fun_peek24-1)
-        .byte   <(fun_peekw24-1)
+        .byte   <(fun_peek20-1)
+        .byte   <(fun_peekw20-1)
         .byte   <(fun_space_s-1)
         .byte   <(fun_port-1)
         .byte   <(fun_portadc-1)
@@ -456,8 +456,8 @@ KEYWORD_BLOCK_A_OFFSET = keyword_counter
 .macro extension_function_vectors_h
         .byte   >(fun_locate-1)
         .byte   >(fun_string_s-1)
-        .byte   >(fun_peek24-1)
-        .byte   >(fun_peekw24-1)
+        .byte   >(fun_peek20-1)
+        .byte   >(fun_peekw20-1)
         .byte   >(fun_space_s-1)
         .byte   >(fun_port-1)
         .byte   >(fun_portadc-1)
@@ -470,7 +470,7 @@ KEYWORD_BLOCK_A_OFFSET = keyword_counter
 
 .macro extension_function_flags
         .byte   (PROLOG_NONE | EPILOG_PUSH_INT) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)          ; LOCATE, STRING$
-        .byte   (PROLOG_POP_FP | EPILOG_PUSH_INT) | ((PROLOG_POP_FP | EPILOG_PUSH_INT) << 4)            ; PEEK24, PEEKW24
+        .byte   (PROLOG_POP_FP | EPILOG_PUSH_INT) | ((PROLOG_POP_FP | EPILOG_PUSH_INT) << 4)            ; PEEK20, PEEKW20
         .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)       ; SPACE$, PORT
         .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)          ; PORTADC, SPI$
         .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)          ; I2C$, BUF$
