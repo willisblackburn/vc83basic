@@ -4,7 +4,7 @@
 ;
 ; AC6502 target include -- symbolic names for BIOS Kernal routines and
 ; system variables used by VC83 BASIC.  Mirrors the Kernal ABI of BIOS 1.5
-; and 1.6 (TMS9918A).  Runs unchanged on BIOS 2.x (6502-PICOVDP): 2.0 keeps
+; to 1.8 (TMS9918A).  Runs unchanged on BIOS 2.x (6502-PICOVDP), which keeps
 ; every address listed here.  The 2.x additions are not listed, because
 ; this target stays a 1.x program.  See 6502-BIOS/BIOS.inc and the
 ; "Cartridge Support" section of its README for the full documentation.

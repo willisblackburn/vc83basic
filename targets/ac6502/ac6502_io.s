@@ -27,18 +27,17 @@ get_key:
         beq     @none
         jsr     ReadBuffer              ; A = the byte (clobbers X)
         pha
-        ; Chrin also releases RTS once the buffer has drained.  On BIOS 1.x,
-        ; Irq asserts it when the buffer passes $F0 and nothing but Chrin ever
-        ; lets go again, so a serial console would accept one bufferful and
-        ; then wedge for good if this were left out.  On 2.x, ReadBuffer
-        ; releases it itself, so this is redundant there but harmless: same
-        ; threshold, same $09.
+        ; Release RTS once the buffer has drained.  BIOS 1.6 and later do it in
+        ; ReadBuffer, and 2.x too.  On BIOS 1.5 only Chrin does, so without this
+        ; a serial console there would accept one bufferful and then wedge for
+        ; good.  The threshold is the BIOS's own low-water mark, $80, so on a
+        ; newer BIOS this never lets the far end talk before the BIOS would.
         lda     HW_PRESENT
         and     #HW_SC
         beq     @done                   ; No serial card -- nothing to release
         jsr     BufferSize
-        cmp     #$B0
-        bcs     @done                   ; Still nearly full -- keep RTS asserted
+        cmp     #$80
+        bcs     @done                   ; Still half full -- keep RTS asserted
         lda     #SC_CMD_RX_READY
         sta     SC_CMD
 @done:
