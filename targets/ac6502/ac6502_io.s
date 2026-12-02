@@ -2,7 +2,7 @@
 ;
 ; SPDX-License-Identifier: MIT
 ;
-; ac6502 console I/O.
+; AC6502 console I/O.
 ;
 ; The Kernal's Chrin ($A003) echoes every byte it hands back -- it is the
 ; BIOS's line-input primitive, not a raw poll.  That is wrong for a break
@@ -11,7 +11,7 @@
 ; swallowed, so a later INPUT never sees it.  So this target reads the input
 ; ring buffer directly and decides for itself when to echo.
 ;
-; See https://github.com/acwright/6502 for more info
+; See https://github.com/acwright/6502-ACE for more info
 
 ; ---------------------------------------------------------------------------
 ; Keyboard input primitives
@@ -27,16 +27,17 @@ get_key:
         beq     @none
         jsr     ReadBuffer              ; A = the byte (clobbers X)
         pha
-        ; Chrin also releases RTS once the buffer has drained.  Irq asserts it
-        ; when the buffer passes $F0 and nothing else ever lets go again, so a
-        ; serial console would accept one bufferful and then wedge for good if
-        ; this were left out.
+        ; Release RTS once the buffer has drained.  BIOS 1.6 and later do it in
+        ; ReadBuffer, and 2.x too.  On BIOS 1.5 only Chrin does, so without this
+        ; a serial console there would accept one bufferful and then wedge for
+        ; good.  The threshold is the BIOS's own low-water mark, $80, so on a
+        ; newer BIOS this never lets the far end talk before the BIOS would.
         lda     HW_PRESENT
         and     #HW_SC
         beq     @done                   ; No serial card -- nothing to release
         jsr     BufferSize
-        cmp     #$B0
-        bcs     @done                   ; Still nearly full -- keep RTS asserted
+        cmp     #$80
+        bcs     @done                   ; Still half full -- keep RTS asserted
         lda     #SC_CMD_RX_READY
         sta     SC_CMD
 @done:
@@ -120,9 +121,24 @@ putch:
         pla                             ; Restore character
 
 ; putch_raw -- output one character with no break check, for echo and for
-; anything else that has already decided about breaking.
+; anything else that has already decided about breaking.  It also keeps
+; console_column current, which is what `tab` uses to find the next tab stop
+; when the console is the serial port.
 
 putch_raw:
+        cmp     #CH_CR                  ; CR returns to the left margin
+        bne     @advance
+        stz     console_column          ; STZ, not MVA: A still holds the CR to emit
+        bra     putch_emit
+@advance:
+        cmp     #CH_SPACE
+        bcc     putch_emit              ; Other control codes do not move the cursor
+        inc     console_column
+
+; putch_emit -- output a character without touching console_column, for callers
+; that account for the column themselves.
+
+putch_emit:
         jmp     Chrout
 
 ; Emits record delimiter (CR + LF).
@@ -148,10 +164,10 @@ tab:
         clc
         rts
 @serial_tab:
-        ldx     #4
 :       lda     #' '
         jsr     putch
-        dex
+        lda     console_column
+        and     #$07                    ; 8-column tab zone, as on the video path
         bne     :-
         clc
         rts
@@ -194,12 +210,13 @@ readline:
         cpy     #0
         beq     @waitchar               ; Nothing to delete
         dey
+        dec     console_column          ; One character came off the line
         lda     #CH_BKSP                ; BS, space, BS.  The BIOS's video Chrout
         jsr     putch_raw               ;   erases on BS by itself, but a serial
         lda     #CH_SPACE               ;   terminal only moves the cursor, so
-        jsr     putch_raw               ;   spell the erase out and satisfy both.
-        lda     #CH_BKSP
-        jsr     putch_raw
+        jsr     putch_emit              ;   spell the erase out and satisfy both.
+        lda     #CH_BKSP                ;   The space goes via putch_emit: it
+        jsr     putch_raw               ;   repaints a cell, it does not advance.
         jmp     @waitchar
 
 @done:
