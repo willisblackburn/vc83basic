@@ -3,9 +3,12 @@
 ; SPDX-License-Identifier: MIT
 
 .segment "BSS"
-dir_record:     .res 15
-dir_name        = dir_record
-dir_size        = dir_record + 11
+DIR_RECORD_MAX  = 64
+DIR_FLAG_DIR    = $01
+dir_record:     .res DIR_RECORD_MAX
+dir_flags       = dir_record
+dir_size        = dir_record+1
+dir_name        = dir_record+5
 
 tmp_l:          .res 1
 tmp_h:          .res 1
@@ -137,7 +140,7 @@ exec_dir:
         lda     #>dir_record
         sta     io_ptr+1
         stz     io_seg
-        lda     #15                     ; DIR_RECORD_SIZE
+        lda     #DIR_RECORD_MAX         ; Variable-length DirRecord buffer size
         sta     io_len
         stz     io_len+1
         lda     #7
@@ -162,79 +165,50 @@ exec_dir:
         rts
 
 @print_entry:
-        ; Print filename and pad to column 14
-        lda     #0
-        sta     D
+        ; Print null-terminated filename (with trailing '/' for directories)
+        stz     D
         ldy     #0
 @print_name:
-        lda     dir_name, y
-        cmp     #' '
+        lda     dir_name,y
         beq     @name_done
-        tax
-        tya
-        pha
-        txa
+        phy
         jsr     putch
-        pla
-        tay
+        ply
         inc     D
         iny
-        cpy     #8
-        bne     @print_name
+        bra     @print_name
 
 @name_done:
-        ; Check if extension is non-spaces
-        lda     dir_name + 8
-        cmp     #' '
-        bne     @print_ext_dot
-        lda     dir_name + 9
-        cmp     #' '
-        bne     @print_ext_dot
-        lda     dir_name + 10
-        cmp     #' '
+        lda     dir_flags
+        and     #DIR_FLAG_DIR           ; Directory entry?
         beq     @pad_spaces
-
-@print_ext_dot:
-        lda     #'.'
+        lda     #'/'
         jsr     putch
         inc     D
-        ldy     #8
-@print_ext:
-        lda     dir_name, y
-        cmp     #' '
-        beq     @pad_spaces
-        tax
-        tya
-        pha
-        txa
-        jsr     putch
-        pla
-        tay
-        inc     D
-        iny
-        cpy     #11
-        bne     @print_ext
 
 @pad_spaces:
         lda     D
-        cmp     #14
-        bcs     @print_size
+        cmp     #16
+        bcs     @print_sep
         lda     #' '
         jsr     putch
         inc     D
-        jmp     @pad_spaces
+        bra     @pad_spaces
+
+@print_sep:
+        lda     #' '
+        jsr     putch
 
 @print_size:
-
         ; Convert 32-bit size in dir_size to float and print
         lda     dir_size
         sta     FP0t
-        lda     dir_size + 1
-        sta     FP0t + 1
-        lda     dir_size + 2
-        sta     FP0t + 2
-        lda     dir_size + 3
-        sta     FP0t + 3
+        lda     dir_size+1
+        sta     FP0t+1
+        lda     dir_size+2
+        sta     FP0t+2
+        lda     dir_size+3
+        sta     FP0t+3
         lda     #0
         sta     FP0s                    ; Positive sign
         jsr     int32_to_fp             ; Convert 32-bit int in FP0t to float in FP0
