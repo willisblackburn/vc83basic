@@ -18,7 +18,7 @@ palette_filename:
 palette_filename_len = * - palette_filename
 
 console_filename:
-        .byte   "C:"
+        .byte   "T:"
 console_filename_len = * - console_filename
 
 initialize_target:        

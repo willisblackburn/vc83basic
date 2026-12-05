@@ -9,8 +9,8 @@ default_channel: .res 1
 ; ===========================================================================
 ; is_channel_0_other
 ;
-; Checks if channel 0 is open to a non-console device (e.g. H: or a file).
-; Returns carry set if open to other device, carry clear if closed or open to C:.
+; Checks if channel 0 is open to a non-console device (e.g. U: or a file).
+; Returns carry set if open to other device, carry clear if closed or open to T:.
 ; ===========================================================================
 is_channel_0_other:
         lda     $0200                   ; IOCB 0 device byte
@@ -19,8 +19,8 @@ is_channel_0_other:
         lsr                             ; Index * 4
         tax
         lda     $0300, x                ; Device letter in Device Table
-        cmp     #'C'
-        beq     @not_other              ; Open to C:: return carry clear
+        cmp     #'T'
+        beq     @not_other              ; Open to T:: return carry clear
         sec                             ; Carry set: open to other device
         rts
 @not_other:
@@ -53,19 +53,19 @@ enable_console:
         ; 1. Check if channel 0 is closed
         lda     $0200                   ; Check IOCB 0 device byte
         bmi     @check_c                ; If open (bit 7 set) then check device
-        ; Channel 0 closed: re-open C: via GRMODE 0
-        lda     #0                      ; Re-open C: in default text mode 0
+        ; Channel 0 closed: re-open T: via GRMODE 0
+        lda     #0                      ; Re-open T: in default text mode 0
         tax
         jsr     exec_grmode
         clc                             ; Carry clear to display READY prompt
         rts
 
 @check_c:
-        ; 2. Channel 0 is open; check if it's C:
+        ; 2. Channel 0 is open; check if it's T:
         jsr     is_channel_0_other      ; Check if channel 0 is open to other device
-        bcs     @done                   ; Leave alone if open to other device (e.g., H:)
+        bcs     @done                   ; Leave alone if open to other device (e.g., U:)
 
-        ; Channel 0 is open to C:; make sure Layer 2 is visible if hidden
+        ; Channel 0 is open to T:; make sure Layer 2 is visible if hidden
         lda     #$B0                    ; Select VCGA register bank
         sta     BANK_SELECT_D
         lda     $D04C                   ; VCGA_L2_MODE
@@ -237,7 +237,7 @@ readline:
         rts
 
 @read_console_0:
-        ; Reading from console channel 0. If open to C:, ensure Layer 2 visible
+        ; Reading from console channel 0. If open to T:, ensure Layer 2 visible
         jsr     is_channel_0_other      ; Check if channel 0 is open to other device
         bcs     @do_read_0
         lda     #$B0                    ; Select VCGA register bank

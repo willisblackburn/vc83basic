@@ -355,10 +355,10 @@ grmode_palette_name_len = 13
 grmode_charset_name:    .byte   "B:CHARSET.DAT"
 grmode_charset_name_len = 13
 
-grmode_console_name:    .byte   "C:"
+grmode_console_name:    .byte   "T:"
 grmode_console_name_len = 2
 
-grmode_host_name:       .byte   "H:"
+grmode_host_name:       .byte   "U:"
 grmode_host_name_len    = 2
 
 grmode_screen_name:     .byte   "S3:"
@@ -431,7 +431,7 @@ exec_grmode:
         ldx     #$40
         jsr     setup_full_layer
 
-        ; If channel 0 is open to other device (e.g. H:), leave it alone
+        ; If channel 0 is open to other device (e.g. U:), leave it alone
         jsr     is_channel_0_other      ; Carry set if open to non-console device
         bcs     @text_done
 
@@ -506,7 +506,7 @@ exec_grmode:
         dex
         bpl     @zero_l2_tail
 
-        ; Re-open channel 0 to console on Layer 2 (clears $FE00 with spaces; falls back to H:)
+        ; Re-open channel 0 to console on Layer 2 (clears $FE00 with spaces; falls back to U:)
         jsr     @open_console_or_host
         bcc     @check_suppress
         jmp     @io_err
@@ -537,9 +537,9 @@ exec_grmode:
         mva     #grmode_console_name_len, path_len
         lda     #0
         jsr     API_OPEN
-        bcc     @open_done              ; Success: C: is open on channel 0
+        bcc     @open_done              ; Success: T: is open on channel 0
 
-        ; C: unavailable (no keyboard): hide Layer 2 and open H: on channel 0
+        ; T: unavailable (no keyboard): hide Layer 2 and open U: on channel 0
         jsr     @hide_l2
         mva     #OPEN_READ_WRITE, arg1
         mvax    #grmode_host_name, path_ptr
