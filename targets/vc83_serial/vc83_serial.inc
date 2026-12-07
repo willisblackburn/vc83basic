@@ -70,6 +70,9 @@ OPEN_ACCESS_MASK = $03
 ERR_EOF         = $08
 ERR_BREAK       = $0C
 
+DEVCTL_MOUNT    = $03
+DEVCTL_UMOUNT   = $04
+
 XIO_COLOR       = $20
 XIO_MOVE        = $21
 XIO_PLOT        = $22
@@ -163,6 +166,8 @@ TOK_PORTPWM     = $7A
 TOK_NOTE        = $7B
 TOK_PROGRAM     = $7C
 TOK_CONTROL     = $7D
+TOK_MOUNT       = $7E
+TOK_UMOUNT      = $7F
 
 TOK_LOCATE      = $9A
 TOK_STRING_S    = $9B
@@ -215,6 +220,8 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
 :       name_table_entry "NOTE"
 :       name_table_entry "PROGRAM"
 :       name_table_entry "CONTROL"
+:       name_table_entry "MOUNT"
+:       name_table_entry "UMOUNT"
 .endmacro
 
 .macro extension_statement_vectors_l
@@ -248,6 +255,8 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         .byte   <(exec_note-1)
         .byte   <(exec_program-1)
         .byte   <(exec_control-1)
+        .byte   <(exec_mount-1)
+        .byte   <(exec_umount-1)
 .endmacro
 
 .macro extension_statement_vectors_h
@@ -281,6 +290,8 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         .byte   >(exec_note-1)
         .byte   >(exec_program-1)
         .byte   >(exec_control-1)
+        .byte   >(exec_mount-1)
+        .byte   >(exec_umount-1)
 .endmacro
 
 .macro extension_statement_flags
@@ -299,6 +310,7 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         .byte   0                                               ; SPIOPEN, PORTRESET
         .byte   0                                               ; PORTPWM, NOTE
         .byte   0                                               ; PROGRAM, CONTROL
+        .byte   PROLOG_POP_STRING | (PROLOG_POP_STRING << 4)    ; MOUNT, UMOUNT
 .endmacro
 
 .macro extension_pvm_statements
@@ -322,6 +334,7 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         BRANCH_IF TOK_NOTE, pvm_note
         BRANCH_IF TOK_PROGRAM, pvm_plot
         BRANCH_IF TOK_CONTROL, pvm_control
+        BRANCH_IF_RANGE TOK_MOUNT, 2, pvm_expression
 .endmacro
 
 .macro extension_pvm_code

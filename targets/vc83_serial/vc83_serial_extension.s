@@ -109,6 +109,24 @@ exec_xio:
 ext_io_err:
         raise   ERR_IO_ERROR
 
+; ===========================================================================
+; MOUNT path$
+; UMOUNT path$
+; Forwards DEVCTL_MOUNT ($03) or DEVCTL_UMOUNT ($04) to OS API_DEVCTL ($E003).
+; PROLOG_POP_STRING pops path$ into S0 with length in A.
+; ===========================================================================
+exec_mount:
+        ldy     #DEVCTL_MOUNT           ; DEVCTL_MOUNT ($03)
+        .byte   $2C                     ; BIT abs skips next 2-byte ldy
+exec_umount:
+        ldy     #DEVCTL_UMOUNT          ; DEVCTL_UMOUNT ($04)
+        sta     path_len                ; Store path length
+        mvax    S0, path_ptr            ; Store path pointer
+        tya                             ; DEVCTL command code in A
+        jsr     API_DEVCTL              ; Invoke OS DEVCTL ($E003)
+        bcs     ext_io_err              ; Raise I/O error if carry set
+        rts
+
 ; DIR [{path}]
 exec_dir:
         stz     path_len                ; Default to empty path ("", assumes "A:")
