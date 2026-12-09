@@ -103,6 +103,9 @@ initialize_target:
         stz     channel
         stz     default_channel
 
+        ; Reset OS default device to A: (BASIC.PRG was EXEC'd from B:)
+        mva     #'A', DEFAULT_DEVICE
+
         ; -------------------------------------------------------------------
         ; 5. Display startup banner to screen
         ; -------------------------------------------------------------------

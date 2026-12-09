@@ -54,6 +54,7 @@ API_I2CXFER     := $E030
 API_SETIRQ      := $E033
 
 WARM_START_VECTOR   := $0360
+DEFAULT_DEVICE      := $0363
 
 KEYBOARD_OPTIONS    := $D084
 KEYBOARD_STATUS     := $D085
@@ -180,6 +181,10 @@ TOK_SPI_S       = $A1
 TOK_I2C_S       = $A2
 TOK_BUF_S       = $A3
 TOK_HEX_S       = $A4
+
+.macro extension_on_new
+        mva     #'A', DEFAULT_DEVICE
+.endmacro
 
 .macro extension_check_break
         bit     break_flag              ; Check if break was requested

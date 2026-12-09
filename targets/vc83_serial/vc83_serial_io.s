@@ -4,6 +4,7 @@
 
 .segment "BSS"
 default_channel: .res 1
+load_device:     .res 1
 .segment "CODE"
 
 ; ===========================================================================
@@ -379,6 +380,33 @@ load:
         bcc     @open_ok
         rts
 @open_ok:
+        ; Record resolved uppercase device letter if path had explicit ':' in first 3 chars
+        stz     load_device
+        ldy     #0
+        lda     (BC), y                 ; Original filename length
+        cmp     #3
+        bcc     @scan_colon_limit
+        lda     #3
+@scan_colon_limit:
+        tax                             ; X = min(len, 3)
+        beq     @no_explicit_dev
+@scan_colon:
+        lda     (S0), y
+        cmp     #':'
+        beq     @has_explicit_dev
+        iny
+        dex
+        bne     @scan_colon
+        bra     @no_explicit_dev
+@has_explicit_dev:
+        lda     $02E0                   ; IOCB 7 device byte: bits 6:3 = dev_idx << 3
+        and     #$78
+        lsr                             ; Device table byte offset (dev_idx * 4)
+        tax
+        lda     $0300, x                ; Resolved uppercase DeviceEntry::letter
+        sta     load_device
+@no_explicit_dev:
+
         ; Read into (__BSS_RUN__ + __BSS_SIZE__) up to (himem_ptr - start)
         sec
         lda     himem_ptr
@@ -436,6 +464,14 @@ load:
         lda     src_ptr+1
         adc     #>(__BSS_RUN__ + __BSS_SIZE__)
         sta     variable_name_table_ptr+1
+
+        ; Update DEFAULT_DEVICE if LOAD specified an explicit device prefix
+        lda     load_device
+        beq     @keep_default_dev
+        cmp     DEFAULT_DEVICE
+        beq     @keep_default_dev
+        sta     DEFAULT_DEVICE
+@keep_default_dev:
 
         jsr     reset_program
         clc

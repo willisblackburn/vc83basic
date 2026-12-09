@@ -13,6 +13,8 @@
 vbas_header:
         .byte   "VBAS", 0, $FF, $FF                             ; "VBAS" header followed by null line (0, $FF, $FF)
 
+exec_new:
+        invoke_if_defined extension_on_new
 initialize_program:
         mvax    #(__MAIN_START__ + __MAIN_SIZE__), himem_ptr
         ldy     #6
