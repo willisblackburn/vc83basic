@@ -18,8 +18,9 @@
 
 #include "../src/constants.h"
 
-#define TOK_BYE   0x62
-#define TOK_VER_S 0x9A
+#define TOK_OPEN  0x80
+#define TOK_BYE   0x82
+#define TOK_VER_S 0x83
 
 // Types
 // These are not the actual types used by the interpeter! They are C structs that mirror the structures used in
@@ -158,6 +159,7 @@ void clear_memory(/* AX */ void* ptr, /* Y */ char size);
 // parser.s
 void parse_line(void);
 void parse_pvm(const char *start);
+int match_token(unsigned char opcode);
 
 // program.s
 void initialize_target(void);

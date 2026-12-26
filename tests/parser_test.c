@@ -252,11 +252,58 @@ void test_max_line_length(void) {
     ASSERT_EQ(err, ERR_LINE_TOO_LONG);
 }
 
+void test_match_high_tokens(void) {
+    const unsigned char arg_c0[] = { 0xC0 };
+    const unsigned char arg_ff[] = { 0xFF };
+    int matched;
+
+    PRINT_TEST_NAME();
+
+    // Single-token match for $C0 via PVM_MATCH_RANGE (count = 1)
+    C = 0xC0;
+    pvm_program_ptr = (char*)arg_c0;
+    matched = match_token(PVM_MATCH_RANGE);
+    ASSERT_EQ(matched, 1);
+
+    C = 0xBF;
+    pvm_program_ptr = (char*)arg_c0;
+    matched = match_token(PVM_MATCH_RANGE);
+    ASSERT_EQ(matched, 0);
+
+    C = 0xC1;
+    pvm_program_ptr = (char*)arg_c0;
+    matched = match_token(PVM_MATCH_RANGE);
+    ASSERT_EQ(matched, 0);
+
+    // Single-token match for $FF via PVM_MATCH_RANGE (count = 1)
+    C = 0xFF;
+    pvm_program_ptr = (char*)arg_ff;
+    matched = match_token(PVM_MATCH_RANGE);
+    ASSERT_EQ(matched, 1);
+
+    C = 0xFE;
+    pvm_program_ptr = (char*)arg_ff;
+    matched = match_token(PVM_MATCH_RANGE);
+    ASSERT_EQ(matched, 0);
+
+    // Range match $C0..$C3 via PVM_MATCH_RANGE | 3
+    C = 0xC3;
+    pvm_program_ptr = (char*)arg_c0;
+    matched = match_token(PVM_MATCH_RANGE | 3);
+    ASSERT_EQ(matched, 1);
+
+    C = 0xC4;
+    pvm_program_ptr = (char*)arg_c0;
+    matched = match_token(PVM_MATCH_RANGE | 3);
+    ASSERT_EQ(matched, 0);
+}
+
 int main(void) {
     initialize_target();
     test_pvm_expression();
     test_pvm_statement();
     test_parse_line();
     test_max_line_length();
+    test_match_high_tokens();
     return 0;
 }

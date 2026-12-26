@@ -4,24 +4,23 @@
 
 .include "apple2.inc"
 
-TOK_AT    = $15
+TOK_AT    = $20
 
-TOK_GR    = $60
-TOK_TEXT  = $61
-TOK_HOME  = $62
-TOK_COLOR = $63
-TOK_PLOT  = $64
-TOK_HLIN  = $65
-TOK_VLIN  = $66
-
-TOK_PDL   = $9A
-TOK_SCRN  = $9B
+TOK_GR    = $80
+TOK_TEXT  = $81
+TOK_HOME  = $82
+TOK_COLOR = $83
+TOK_PLOT  = $84
+TOK_HLIN  = $85
+TOK_VLIN  = $86
+TOK_PDL   = $87
+TOK_SCRN  = $88
 
 .macro extension_custom_keywords
 :       name_table_entry "AT"
 .endmacro
 
-.macro extension_statement_keywords
+.macro extension_keywords
 :       name_table_entry "GR"
 :       name_table_entry "TEXT"
 :       name_table_entry "HOME"
@@ -29,11 +28,6 @@ TOK_SCRN  = $9B
 :       name_table_entry "PLOT"
 :       name_table_entry "HLIN"
 :       name_table_entry "VLIN"
-:       name_table_entry ""             ; Padding for even statement count
-.endmacro
-
-
-.macro extension_function_keywords
 :       name_table_entry "PDL"
 :       name_table_entry "SCRN"
 .endmacro
@@ -51,7 +45,7 @@ TOK_SCRN  = $9B
         BRANCH_IF TOK_SCRN, pvm_fun_2
 .endmacro
 
-.macro extension_statement_vectors_l
+.macro extension_vectors_l
         .byte   <(SETGR-1)
         .byte   <(SETTXT-1)
         .byte   <(HOME-1)
@@ -59,10 +53,11 @@ TOK_SCRN  = $9B
         .byte   <(exec_plot-1)
         .byte   <(exec_hlin-1)
         .byte   <(exec_vlin-1)
-        .byte   0
+        .byte   <(fun_pdl-1)
+        .byte   <(fun_scrn-1)
 .endmacro
 
-.macro extension_statement_vectors_h
+.macro extension_vectors_h
         .byte   >(SETGR-1)
         .byte   >(SETTXT-1)
         .byte   >(HOME-1)
@@ -70,28 +65,16 @@ TOK_SCRN  = $9B
         .byte   >(exec_plot-1)
         .byte   >(exec_hlin-1)
         .byte   >(exec_vlin-1)
-        .byte   0
-.endmacro
-
-.macro extension_statement_flags
-        .byte   0                       ; GR, TEXT
-        .byte   0                       ; HOME, COLOR
-        .byte   0                       ; PLOT, HLIN
-        .byte   0                       ; VLIN, padding
-.endmacro
-
-.macro extension_function_vectors_l
-        .byte   <(fun_pdl-1)
-        .byte   <(fun_scrn-1)
-.endmacro
-
-.macro extension_function_vectors_h
         .byte   >(fun_pdl-1)
         .byte   >(fun_scrn-1)
 .endmacro
 
-.macro extension_function_flags
-        .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)        ; PDL, SCRN
+.macro extension_flags
+        .byte   0                                                                               ; GR, TEXT
+        .byte   0                                                                               ; HOME, COLOR
+        .byte   0                                                                               ; PLOT, HLIN
+        .byte   0 | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)                                   ; VLIN, PDL
+        .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | (0 << 4)                                   ; SCRN + padding
 .endmacro
 
 .macro extension_pvm_code

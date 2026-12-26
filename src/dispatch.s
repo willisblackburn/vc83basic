@@ -5,7 +5,6 @@
 ; Decodes and executes statements and functions from the token stream.
 
 .assert TOK_PRINT = $40, error
-.assert TOK_LEN = $80, error
 
 dispatch_statement:
         mva     stack_pos, reset_stack_pos      ; Save stack pos in case we have to roll it back
@@ -32,7 +31,7 @@ dispatch_statement:
 .endif
         sec
         sbc     #TOK_PRINT                      ; Convert token to unified index
-        bpl     dispatch                        ; Unconditional (index < 128)
+        bcs     dispatch                        ; Unconditional (token >= TOK_PRINT)
 
 ; LET statement:
 
@@ -65,22 +64,11 @@ assign_variable:
         rts
 
 dispatch_function:
-        sbc     #(TOK_LEN - statement_count)    ; C is set from CMP in caller; convert token to unified index
+        sbc     #TOK_PRINT                      ; C is set from CMP in caller; convert token to unified index
 
 dispatch:
         tax                                     ; Save dispatch vector offset in X
-        cpx     #16                             ; Statement with no prolog/epilog?
-        bcc     @shift                          ; If so, A is 0..15, 4 LSRs will make A=0
-        lsr     A                               ; Byte offset in flags table = X / 2
-        tay
-        lda     dispatch_flags-8,y
-        bcc     @even                           ; Even index -> low nybble
-@shift:
-        lsr     A                               ; Odd index -> high nybble
-        lsr     A
-        lsr     A
-        lsr     A
-@even:
+        jsr     get_dispatch_flags              ; Get 4-bit prolog/epilog flags in A
         sta     C                               ; C = %0000_pp_ee
         and     #$03                            ; Epilog bits 0-1
         beq     @skip_epilog
@@ -107,6 +95,24 @@ dispatch:
         jmp     evaluate_argument_list          ; Will chain to handler etc.
 
 @done:
+        rts
+
+; Returns the 4-bit dispatch flags (%0000_pp_ee) for dispatch index in A (0..191).
+; X SAFE
+
+get_dispatch_flags:
+        cmp     #16                             ; Statement with no prolog/epilog?
+        bcc     @shift                          ; If so, A is 0..15, 4 LSRs will make A=0
+        lsr     A                               ; Byte offset in flags table = index / 2
+        tay
+        lda     dispatch_flags-8,y
+        bcc     @even                           ; Even index -> low nybble
+@shift:
+        lsr     A                               ; Odd index -> high nybble
+        lsr     A
+        lsr     A
+        lsr     A
+@even:
         rts
 
 dispatch_prologs:
@@ -165,15 +171,7 @@ dispatch_vectors_l:
         .byte   <(exec_put-1)
         .byte   <(exec_save-1)
         .byte   <(exec_load-1)
-        .byte   0                       ; Pad Block 5 ($5E)
-        .byte   0                       ; Pad Block 5 ($5F)
-.if .definedmacro(extension_statement_vectors_l)
-        extension_statement_vectors_l
-.endif
-
-statement_count = * - dispatch_vectors_l
-
-        ; --- Functions ---
+        ; --- Core Functions ---
         .byte   <(fun_len-1)
         .byte   <(fun_str_s-1)
         .byte   <(fun_chr_s-1)
@@ -201,11 +199,13 @@ statement_count = * - dispatch_vectors_l
         .byte   <(ftan-1)
         .byte   <(fatn-1)
 .endif
-        .byte   0                       ; Pad core functions to even count
-        invoke_if_defined extension_function_vectors_l
+core_dispatch_count = * - dispatch_vectors_l
+.if .definedmacro(extension_vectors_l)
+        .res    64 - core_dispatch_count, 0     ; Pad core to $80 when extensions exist
+        extension_vectors_l
+.endif
 
 dispatch_count = * - dispatch_vectors_l
-function_count = dispatch_count - statement_count
 
 dispatch_vectors_h:
         ; --- Statements ---
@@ -239,13 +239,7 @@ dispatch_vectors_h:
         .byte   >(exec_put-1)
         .byte   >(exec_save-1)
         .byte   >(exec_load-1)
-        .byte   0                       ; Pad Block 5 ($5E)
-        .byte   0                       ; Pad Block 5 ($5F)
-.if .definedmacro(extension_statement_vectors_h)
-        extension_statement_vectors_h
-.endif
-
-        ; --- Functions ---
+        ; --- Core Functions ---
         .byte   >(fun_len-1)
         .byte   >(fun_str_s-1)
         .byte   >(fun_chr_s-1)
@@ -273,8 +267,10 @@ dispatch_vectors_h:
         .byte   >(ftan-1)
         .byte   >(fatn-1)
 .endif
-        .byte   0                       ; Pad core functions to even count
-        invoke_if_defined extension_function_vectors_h
+.if .definedmacro(extension_vectors_h)
+        .res    64 - core_dispatch_count, 0     ; Pad core to $80 when extensions exist
+        extension_vectors_h
+.endif
 
 .assert (* - dispatch_vectors_h) = dispatch_count, error
 
@@ -284,10 +280,8 @@ dispatch_flags:
         .byte   0, 0, 0, 0                                                                              ; RUN..POP
         .byte   PROLOG_NONE | (PROLOG_POP_INT << 4)                                                    ; GET, PUT
         .byte   PROLOG_POP_STRING | (PROLOG_POP_STRING << 4)                                            ; SAVE, LOAD
-        .byte   0                                                                                       ; Pad Block 5 ($5E, $5F)
-        invoke_if_defined extension_statement_flags
 
-        ; --- Functions ---
+        ; --- Core Functions ---
         .byte   (PROLOG_POP_STRING | EPILOG_PUSH_INT) | ((PROLOG_POP_FP | EPILOG_PUSH_STRING) << 4)    ; LEN, STR$
         .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_POP_STRING | EPILOG_PUSH_INT) << 4)   ; CHR$, ASC
         .byte   (PROLOG_POP_STRING | EPILOG_PUSH_FP) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)       ; VAL, PEEK
@@ -305,6 +299,9 @@ dispatch_flags:
 .else
         .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | (0 << 4)                                           ; INKEY$ + padding
 .endif
-        invoke_if_defined extension_function_flags
+.if .definedmacro(extension_flags)
+        .res    (64 - core_dispatch_count) / 2, 0                                                       ; Pad core to $80 when extensions exist
+        extension_flags
+.endif
 
 .assert (* - dispatch_flags) = ((dispatch_count - 16 + 1) / 2), error

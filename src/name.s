@@ -62,12 +62,13 @@ match_name_y:
 
 lookup_name:
         stax    next_name_ptr           ; This will be copied into name_ptr
-        sty     name_index              ; Track the index in name_index
+        iny                             ; Loop Y+1 times (supports indices 0..255)
+        sty     name_index              ; Track remaining entries in name_index
 @next:
         jsr     advance_name_ptr        ; Advance to the next entry
         bcs     @done                   ; Reached end of table
         dec     name_index
-        bpl     @next                   ; If index >= 0 then continue (this limits name table to 128 entries)
+        bne     @next                   ; Continue until name_index reaches 0
 @done:
         rts                             ; Will return with carry clear on success
 

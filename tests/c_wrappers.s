@@ -441,6 +441,18 @@ _parse_pvm:
         startwrap
         jmp     parse_pvm
 
+_match_token:
+.export _match_token
+        jsr     match_token
+        beq     @matched
+        lda     #0
+        tax
+        rts
+@matched:
+        lda     #1
+        ldx     #0
+        rts
+
 ; program.s
 
 _initialize_target:

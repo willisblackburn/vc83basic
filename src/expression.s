@@ -9,8 +9,7 @@
 .assert Value::number_value = 0, error
 .assert Value::string_value_ptr = 0, error
 
-.assert TOK_ADD = $20, error
-.assert TOK_LEN = $80, error
+.assert TOK_ADD = $10, error
 .assert PR_OPEN_PAREN = TYPE_NUMBER, error
 
 ; Evaluates an expression and leaves the result in FP0 (number) or S0 (string header), with type in expr_type.

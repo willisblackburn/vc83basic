@@ -100,22 +100,19 @@ list_statement:
         cmp     #TOK_STRING
         beq     @list_string
         sta     C                       ; Save token in C
-        lsr     A                       ; Divide by 16 to get block index of token
-        lsr     A
-        lsr     A
-        lsr     A
-        tax
-        lda     C                       ; Intra-block offset
-        and     #$0F
-        clc
-        adc     keyword_block_offsets,x ; Base keyword index for block
+        cmp     #TOK_PRINT              ; Dispatchable keyword ($40+)?
+        bcc     @lookup_keyword         ; Below $40: keyword index == token
+        sbc     #(TOK_PRINT - KEYWORD_CORE_OFFSET) ; C=1 from CMP; map to keywords index
+@lookup_keyword:
         tay
         ldax    #keywords
         jsr     expand_tokenized_name
         lda     C                       ; Get back the original token
-        sbc     #TOK_PRINT              ; Range $40..$7F maps to 0..63 (C=1 from expand_tokenized_name)
-        cmp     #64                     ; Statement token?
-        bcs     @skip_statement_space
+        sbc     #TOK_PRINT              ; C=1 from expand_tokenized_name; < $40 clears carry
+        bcc     @skip_statement_space   ; Not a statement or function
+        jsr     get_dispatch_flags      ; Get 4-bit prolog/epilog flags in A
+        and     #$03                    ; Epilog bits non-zero -> function, zero -> statement
+        bne     @skip_statement_space
         jsr     peek_byte               ; Check if more tokens on line
         beq     @skip_statement_space   ; If at EOL, don't add space
         jsr     add_whitespace          ; Space after keyword (ignores '?')

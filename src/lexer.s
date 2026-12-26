@@ -41,8 +41,7 @@ keyword_counter .set 0
 .endmacro
 
 keywords:
-; Block 0 ($00..$09)
-KEYWORD_BLOCK_0_OFFSET = keyword_counter
+; $00..$0F: Delimiters ($00..$09), terminals ($0A..$0E), spare ($0F)
         name_table_entry ""             ; Index 0: placeholder for TOK_EOL ($00)
 :       name_table_entry ","
 :       name_table_entry ";"
@@ -53,18 +52,10 @@ KEYWORD_BLOCK_0_OFFSET = keyword_counter
 :       name_table_entry "TO"
 :       name_table_entry "STEP"
 :       name_table_entry ":"
-; Block 1 ($10..$1F) - Custom syntax keywords ($15..$1F)
-KEYWORD_BLOCK_1_OFFSET = keyword_counter
-.if .definedmacro(extension_custom_keywords)
-:       name_table_entry ""             ; $10: TOK_NON_TERMINAL
-:       name_table_entry ""             ; $11: TOK_NUM
-:       name_table_entry ""             ; $12: TOK_SYMBOL
-:       name_table_entry ""             ; $13: TOK_NAME
-:       name_table_entry ""             ; $14: TOK_STRING
-        extension_custom_keywords
-.endif
-; Block 2 ($20..$2D)
-KEYWORD_BLOCK_2_OFFSET = keyword_counter
+        .repeat 6                       ; Pad $0A..$0F (non-printing terminals + spare)
+:       name_table_entry ""
+        .endrep
+; $10..$1F: Operators ($10..$1D), unary ops ($1E..$1F)
 :       name_table_entry "+"
 :       name_table_entry "-"
 :       name_table_entry "*"
@@ -79,8 +70,10 @@ KEYWORD_BLOCK_2_OFFSET = keyword_counter
 :       name_table_entry ">="
 :       name_table_entry "AND"
 :       name_table_entry "OR"
-; Block 3 ($30..$37)
-KEYWORD_BLOCK_3_OFFSET = keyword_counter
+        .repeat 2                       ; Pad $1E..$1F (TOK_UNARY_MINUS, TOK_UNARY_NOT)
+:       name_table_entry ""
+        .endrep
+; $20..$3F: Unpadded I/O channels and platform custom syntax keywords
 .ifdef enable_io_channels
 :       name_table_entry "#0"
 :       name_table_entry "#1"
@@ -91,8 +84,12 @@ KEYWORD_BLOCK_3_OFFSET = keyword_counter
 :       name_table_entry "#6"
 :       name_table_entry "#7"
 .endif
-; Block 4 ($40..$4F)
-KEYWORD_BLOCK_4_OFFSET = keyword_counter
+.if .definedmacro(extension_custom_keywords)
+        extension_custom_keywords
+.endif
+; $40..$7F: Core statements and core functions
+KEYWORD_CORE_OFFSET = keyword_counter
+.assert KEYWORD_CORE_OFFSET <= TOK_PRINT, error
 :       name_table_entry "PRINT"
 :       name_table_entry "?"
 :       name_table_entry "LET"
@@ -109,8 +106,6 @@ KEYWORD_BLOCK_4_OFFSET = keyword_counter
 :       name_table_entry "RESTORE"
 :       name_table_entry "DIM"
 :       name_table_entry "DATA"
-; Block 5 ($50..$5F)
-KEYWORD_BLOCK_5_OFFSET = keyword_counter
 :       name_table_entry "POKE"
 :       name_table_entry "POKEW"
 :       name_table_entry "RUN"
@@ -125,18 +120,6 @@ KEYWORD_BLOCK_5_OFFSET = keyword_counter
 :       name_table_entry "PUT"
 :       name_table_entry "SAVE"
 :       name_table_entry "LOAD"
-; Block 6 ($60..$6F)
-KEYWORD_BLOCK_6_OFFSET = keyword_counter
-.if .definedmacro(extension_statement_keywords)
-        extension_statement_keywords
-.endif
-
-; Block 7 ($70..$7F) - unused unless defined by target
-.ifndef KEYWORD_BLOCK_7_OFFSET
-KEYWORD_BLOCK_7_OFFSET = keyword_counter
-.endif
-; Block 8 ($80..$8F)
-KEYWORD_BLOCK_8_OFFSET = keyword_counter
 :       name_table_entry "LEN"
 :       name_table_entry "STR$"
 :       name_table_entry "CHR$"
@@ -153,8 +136,6 @@ KEYWORD_BLOCK_8_OFFSET = keyword_counter
 :       name_table_entry "SQR"
 :       name_table_entry "RND"
 :       name_table_entry "LEFT$"
-; Block 9 ($90..$9F)
-KEYWORD_BLOCK_9_OFFSET = keyword_counter
 :       name_table_entry "RIGHT$"
 :       name_table_entry "USR"
 :       name_table_entry "MID$"
@@ -166,31 +147,15 @@ KEYWORD_BLOCK_9_OFFSET = keyword_counter
 :       name_table_entry "TAN"
 :       name_table_entry "ATN"
 .endif
-:       name_table_entry ""             ; Padding for even function count
-        invoke_if_defined extension_function_keywords
+; $80..$FF: Extension statements and functions (pad core to $80 only when extensions exist)
+.if .definedmacro(extension_keywords)
+        .repeat 64 - (keyword_counter - KEYWORD_CORE_OFFSET)
+:       name_table_entry ""
+        .endrep
+        extension_keywords
+.endif
 :       name_table_end
-; Block A ($A0..$AF) - unused unless defined by target
-.ifndef KEYWORD_BLOCK_A_OFFSET
-KEYWORD_BLOCK_A_OFFSET = keyword_counter
-.endif
-; Block B ($B0..$BF) - unused unless defined by target
-.ifndef KEYWORD_BLOCK_B_OFFSET
-KEYWORD_BLOCK_B_OFFSET = keyword_counter
-.endif
-
-keyword_block_offsets:
-        .byte   KEYWORD_BLOCK_0_OFFSET  ; $0x: Delimiters ($00..$09)
-        .byte   KEYWORD_BLOCK_1_OFFSET  ; $1x: (unused)
-        .byte   KEYWORD_BLOCK_2_OFFSET  ; $2x: Operators ($20..$2D)
-        .byte   KEYWORD_BLOCK_3_OFFSET  ; $3x: (unused)
-        .byte   KEYWORD_BLOCK_4_OFFSET  ; $4x: Statements 1 ($40..$4F)
-        .byte   KEYWORD_BLOCK_5_OFFSET  ; $5x: Statements 2 ($50..$59 / $5A)
-        .byte   KEYWORD_BLOCK_6_OFFSET  ; $6x: (unused)
-        .byte   KEYWORD_BLOCK_7_OFFSET  ; $7x: (unused)
-        .byte   KEYWORD_BLOCK_8_OFFSET  ; $8x: Functions 1 ($80..$8F)
-        .byte   KEYWORD_BLOCK_9_OFFSET  ; $9x: Functions 2 ($90..$98)
-        .byte   KEYWORD_BLOCK_A_OFFSET  ; $Ax: (unused)
-        .byte   KEYWORD_BLOCK_B_OFFSET  ; $Bx: (unused)
+.assert keyword_counter < 256, error
 
 ; Parses the next token from buffer using the DFA data tables in lexer_data.inc.
 ; Writes token characters or matched token byte into line_buffer.
@@ -320,21 +285,10 @@ next_token:
         ldax    #keywords
         jsr     find_name
         bcs     @return_terminal_token
-        ldx     #11
-@find_block:
-        cmp     keyword_block_offsets,x ; Find highest-numbered block where offset is >= keyword index
-        bcs     @found_block
-        dex
-        bpl     @find_block
-@found_block:
-        sbc     keyword_block_offsets,x ; Calculate the offset of the keyword within the block
-        sta     B                       ; Offset in B
-        txa
-        asl     A                       ; Multiply block index by 16 to get base token value
-        asl     A
-        asl     A
-        asl     A
-        ora     B
+        cmp     #KEYWORD_CORE_OFFSET    ; Dispatchable keyword ($40+)?
+        bcc     @store_token            ; Below $40: token == keyword index
+        adc     #(TOK_PRINT - KEYWORD_CORE_OFFSET - 1) ; C=1 from CMP; map to $40+
+@store_token:
         ldy     var_name_ptr            ; Reload line_pos+1 since find_name clobbered it
         sta     line_buffer-1,y         ; Overwrite the original token with the keyword token
         sty     line_pos                ; This will become the new line_pos since we replaced the token

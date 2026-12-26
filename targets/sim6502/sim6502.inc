@@ -10,21 +10,16 @@ O_TRUNC   = $20
 O_APPEND  = $40
 O_EXCL    = $80
 
-TOK_OPEN  = $60
-TOK_CLOSE = $61
-TOK_BYE   = $62
-TOK_VER_S = $9A
+TOK_OPEN  = $80
+TOK_CLOSE = $81
+TOK_BYE   = $82
+TOK_VER_S = $83
 
-.macro extension_statement_keywords
+.macro extension_keywords
 :       name_table_entry "OPEN"
 :       name_table_entry "CLOSE"
 :       name_table_entry "BYE"
-:       name_table_entry ""             ; Padding for even statement count
-.endmacro
-
-.macro extension_function_keywords
 :       name_table_entry "VER$"
-:       name_table_entry ""             ; Padding for even function count
 .endmacro
 
 .macro extension_pvm_statements
@@ -49,35 +44,21 @@ pvm_close:
         BRANCH_IF TOK_VER_S, pvm_fun_0
 .endmacro
 
-.macro extension_statement_vectors_l
+.macro extension_vectors_l
         .byte   <(exec_open-1)
         .byte   <(exec_close-1)
         .byte   <(exec_bye-1)
-        .byte   0
+        .byte   <(fun_ver_s-1)
 .endmacro
 
-.macro extension_statement_vectors_h
+.macro extension_vectors_h
         .byte   >(exec_open-1)
         .byte   >(exec_close-1)
         .byte   >(exec_bye-1)
-        .byte   0
-.endmacro
-
-.macro extension_statement_flags
-        .byte   0                       ; OPEN + CLOSE
-        .byte   0                       ; BYE + padding
-.endmacro
-
-.macro extension_function_vectors_l
-        .byte   <(fun_ver_s-1)
-        .byte   0
-.endmacro
-
-.macro extension_function_vectors_h
         .byte   >(fun_ver_s-1)
-        .byte   0
 .endmacro
 
-.macro extension_function_flags
-        .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | (0 << 4)                                   ; VER$ + padding
+.macro extension_flags
+        .byte   0                                                       ; OPEN, CLOSE
+        .byte   0 | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)           ; BYE, VER$
 .endmacro

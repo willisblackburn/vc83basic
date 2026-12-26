@@ -137,50 +137,49 @@ io_ptr          := $34
 io_seg          := $36
 io_len          := $37
 
-TOK_OPEN        = $60
-TOK_CLOSE       = $61
-TOK_XIO         = $62
-TOK_DIR         = $63
-TOK_STATUS      = $64
-TOK_GRMODE      = $65
-TOK_COLOR       = $66
-TOK_PLOT        = $67
-TOK_DRAWTO      = $68
-TOK_FILLTO      = $69
-TOK_MOVE        = $6A
-TOK_SETCOLOR    = $6B
-TOK_SOURCE      = $6C
-TOK_SYNC        = $6D
-TOK_POKE20      = $6E
-TOK_POKEW20     = $6F
-TOK_SPIWRITE    = $70
-TOK_I2CWRITE    = $71
-TOK_PORTDIR     = $72
-TOK_SPICLOSE    = $73
-TOK_I2CCLOSE    = $74
-TOK_EXEC        = $75
-TOK_PORTWRITE   = $76
-TOK_I2COPEN     = $77
-TOK_SPIOPEN     = $78
-TOK_PORTRESET   = $79
-TOK_PORTPWM     = $7A
-TOK_NOTE        = $7B
-TOK_PROGRAM     = $7C
-TOK_CONTROL     = $7D
-TOK_MOUNT       = $7E
-TOK_UMOUNT      = $7F
-
-TOK_LOCATE      = $9A
-TOK_STRING_S    = $9B
-TOK_PEEK20      = $9C
-TOK_PEEKW20     = $9D
-TOK_SPACE_S     = $9E
-TOK_PORT        = $9F
-TOK_PORTADC     = $A0
-TOK_SPI_S       = $A1
-TOK_I2C_S       = $A2
-TOK_BUF_S       = $A3
-TOK_HEX_S       = $A4
+TOK_OPEN        = $80
+TOK_CLOSE       = $81
+TOK_XIO         = $82
+TOK_DIR         = $83
+TOK_STATUS      = $84
+TOK_GRMODE      = $85
+TOK_COLOR       = $86
+TOK_PLOT        = $87
+TOK_DRAWTO      = $88
+TOK_FILLTO      = $89
+TOK_MOVE        = $8A
+TOK_SETCOLOR    = $8B
+TOK_SOURCE      = $8C
+TOK_SYNC        = $8D
+TOK_POKE20      = $8E
+TOK_POKEW20     = $8F
+TOK_SPIWRITE    = $90
+TOK_I2CWRITE    = $91
+TOK_PORTDIR     = $92
+TOK_SPICLOSE    = $93
+TOK_I2CCLOSE    = $94
+TOK_EXEC        = $95
+TOK_PORTWRITE   = $96
+TOK_I2COPEN     = $97
+TOK_SPIOPEN     = $98
+TOK_PORTRESET   = $99
+TOK_PORTPWM     = $9A
+TOK_NOTE        = $9B
+TOK_PROGRAM     = $9C
+TOK_CONTROL     = $9D
+TOK_MOUNT       = $9E
+TOK_UMOUNT      = $9F
+TOK_LOCATE      = $A0
+TOK_STRING_S    = $A1
+TOK_PEEK20      = $A2
+TOK_PEEKW20     = $A3
+TOK_SPACE_S     = $A4
+TOK_PORT        = $A5
+TOK_PORTADC     = $A6
+TOK_SPI_S       = $A7
+TOK_I2C_S       = $A8
+TOK_BUF_S       = $A9
+TOK_HEX_S       = $AA
 
 .macro extension_on_new
         mva     #'A', DEFAULT_DEVICE
@@ -193,7 +192,7 @@ TOK_HEX_S       = $A4
 :
 .endmacro
 
-.macro extension_statement_keywords
+.macro extension_keywords
 :       name_table_entry "OPEN"
 :       name_table_entry "CLOSE"
 :       name_table_entry "XIO"
@@ -210,7 +209,6 @@ TOK_HEX_S       = $A4
 :       name_table_entry "SYNC"
 :       name_table_entry "POKE20"
 :       name_table_entry "POKEW20"
-KEYWORD_BLOCK_7_OFFSET = keyword_counter
 :       name_table_entry "SPIWRITE"
 :       name_table_entry "I2CWRITE"
 :       name_table_entry "PORTDIR"
@@ -227,9 +225,20 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
 :       name_table_entry "CONTROL"
 :       name_table_entry "MOUNT"
 :       name_table_entry "UMOUNT"
+:       name_table_entry "LOCATE"
+:       name_table_entry "STRING$"
+:       name_table_entry "PEEK20"
+:       name_table_entry "PEEKW20"
+:       name_table_entry "SPACE$"
+:       name_table_entry "PORT"
+:       name_table_entry "PORTADC"
+:       name_table_entry "SPI$"
+:       name_table_entry "I2C$"
+:       name_table_entry "BUF$"
+:       name_table_entry "HEX$"
 .endmacro
 
-.macro extension_statement_vectors_l
+.macro extension_vectors_l
         .byte   <(exec_open-1)
         .byte   <(exec_close-1)
         .byte   <(exec_xio-1)
@@ -262,9 +271,20 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         .byte   <(exec_control-1)
         .byte   <(exec_mount-1)
         .byte   <(exec_umount-1)
+        .byte   <(fun_locate-1)
+        .byte   <(fun_string_s-1)
+        .byte   <(fun_peek20-1)
+        .byte   <(fun_peekw20-1)
+        .byte   <(fun_space_s-1)
+        .byte   <(fun_port-1)
+        .byte   <(fun_portadc-1)
+        .byte   <(fun_spi_s-1)
+        .byte   <(fun_i2c_s-1)
+        .byte   <(fun_buf_s-1)
+        .byte   <(fun_hex_s-1)
 .endmacro
 
-.macro extension_statement_vectors_h
+.macro extension_vectors_h
         .byte   >(exec_open-1)
         .byte   >(exec_close-1)
         .byte   >(exec_xio-1)
@@ -297,9 +317,20 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         .byte   >(exec_control-1)
         .byte   >(exec_mount-1)
         .byte   >(exec_umount-1)
+        .byte   >(fun_locate-1)
+        .byte   >(fun_string_s-1)
+        .byte   >(fun_peek20-1)
+        .byte   >(fun_peekw20-1)
+        .byte   >(fun_space_s-1)
+        .byte   >(fun_port-1)
+        .byte   >(fun_portadc-1)
+        .byte   >(fun_spi_s-1)
+        .byte   >(fun_i2c_s-1)
+        .byte   >(fun_buf_s-1)
+        .byte   >(fun_hex_s-1)
 .endmacro
 
-.macro extension_statement_flags
+.macro extension_flags
         .byte   0                                               ; OPEN, CLOSE
         .byte   0                                               ; XIO, DIR
         .byte   PROLOG_NONE | (PROLOG_POP_INT << 4)             ; STATUS, GRMODE
@@ -316,6 +347,12 @@ KEYWORD_BLOCK_7_OFFSET = keyword_counter
         .byte   0                                               ; PORTPWM, NOTE
         .byte   0                                               ; PROGRAM, CONTROL
         .byte   PROLOG_POP_STRING | (PROLOG_POP_STRING << 4)    ; MOUNT, UMOUNT
+        .byte   (PROLOG_NONE | EPILOG_PUSH_INT) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)          ; LOCATE, STRING$
+        .byte   (PROLOG_POP_FP | EPILOG_PUSH_INT) | ((PROLOG_POP_FP | EPILOG_PUSH_INT) << 4)            ; PEEK20, PEEKW20
+        .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)       ; SPACE$, PORT
+        .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)          ; PORTADC, SPI$
+        .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)          ; I2C$, BUF$
+        .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | (0 << 4)                                           ; HEX$ + padding
 .endmacro
 
 .macro extension_pvm_statements
@@ -432,22 +469,6 @@ pvm_hex_fun:
         JUMP    pvm_close_paren
 .endmacro
 
-.macro extension_function_keywords
-:       name_table_entry "LOCATE"
-:       name_table_entry "STRING$"
-:       name_table_entry "PEEK20"
-:       name_table_entry "PEEKW20"
-:       name_table_entry "SPACE$"
-:       name_table_entry "PORT"
-KEYWORD_BLOCK_A_OFFSET = keyword_counter
-:       name_table_entry "PORTADC"
-:       name_table_entry "SPI$"
-:       name_table_entry "I2C$"
-:       name_table_entry "BUF$"
-:       name_table_entry "HEX$"
-:       name_table_entry ""             ; Padding for even function count
-.endmacro
-
 .macro extension_pvm_functions
         BRANCH_IF TOK_LOCATE, pvm_locate
         BRANCH_IF TOK_STRING_S, pvm_fun_2
@@ -455,43 +476,4 @@ KEYWORD_BLOCK_A_OFFSET = keyword_counter
         BRANCH_IF_RANGE TOK_SPI_S, 2, pvm_spi_fun
         BRANCH_IF TOK_BUF_S, pvm_buf_fun
         BRANCH_IF TOK_HEX_S, pvm_hex_fun
-.endmacro
-
-.macro extension_function_vectors_l
-        .byte   <(fun_locate-1)
-        .byte   <(fun_string_s-1)
-        .byte   <(fun_peek20-1)
-        .byte   <(fun_peekw20-1)
-        .byte   <(fun_space_s-1)
-        .byte   <(fun_port-1)
-        .byte   <(fun_portadc-1)
-        .byte   <(fun_spi_s-1)
-        .byte   <(fun_i2c_s-1)
-        .byte   <(fun_buf_s-1)
-        .byte   <(fun_hex_s-1)
-        .byte   0
-.endmacro
-
-.macro extension_function_vectors_h
-        .byte   >(fun_locate-1)
-        .byte   >(fun_string_s-1)
-        .byte   >(fun_peek20-1)
-        .byte   >(fun_peekw20-1)
-        .byte   >(fun_space_s-1)
-        .byte   >(fun_port-1)
-        .byte   >(fun_portadc-1)
-        .byte   >(fun_spi_s-1)
-        .byte   >(fun_i2c_s-1)
-        .byte   >(fun_buf_s-1)
-        .byte   >(fun_hex_s-1)
-        .byte   0
-.endmacro
-
-.macro extension_function_flags
-        .byte   (PROLOG_NONE | EPILOG_PUSH_INT) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)          ; LOCATE, STRING$
-        .byte   (PROLOG_POP_FP | EPILOG_PUSH_INT) | ((PROLOG_POP_FP | EPILOG_PUSH_INT) << 4)            ; PEEK20, PEEKW20
-        .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)       ; SPACE$, PORT
-        .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)          ; PORTADC, SPI$
-        .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)          ; I2C$, BUF$
-        .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | (0 << 4)                                           ; HEX$ + padding
 .endmacro

@@ -240,8 +240,11 @@ calculate_address_10:
 ; PVM macros
 
 .macro MATCH t
-        .assert t < $C0, error, "Can only match tokens not opcodes"
-        .byte t    
+        .if t < $C0
+        .byte t
+        .else
+        .byte PVM_MATCH_RANGE, t
+        .endif
 .endmacro
 
 .macro MATCH_RANGE min_token, count
@@ -444,12 +447,12 @@ pvm_primary_expression:
         BRANCH_IF_RANGE TOK_ADD, 2, pvm_primary_expression  ; Unary + and -
         BRANCH_IF TOK_NOT, pvm_primary_expression   ; Unary NOT
         BRANCH_IF TOK_NAME, pvm_optional_array
-        BRANCH_IF_RANGE TOK_LEN, 15, pvm_fun_1      ; 1-arg functions ($80..$8E: LEN..RND)
-        BRANCH_IF_RANGE TOK_LEFT_S, 3, pvm_fun_2    ; 2-arg functions ($8F..$91: LEFT$, RIGHT$, USR)
-        BRANCH_IF TOK_MID_S, pvm_fun_3              ; 3-arg function ($92: MID$)
-        BRANCH_IF_RANGE TOK_FRE, 2, pvm_fun_0       ; 0-arg functions ($93..$94: FRE, INKEY$)
+        BRANCH_IF_RANGE TOK_LEN, 15, pvm_fun_1      ; 1-arg functions ($5E..$6C: LEN..RND)
+        BRANCH_IF_RANGE TOK_LEFT_S, 3, pvm_fun_2    ; 2-arg functions ($6D..$6F: LEFT$, RIGHT$, USR)
+        BRANCH_IF TOK_MID_S, pvm_fun_3              ; 3-arg function ($70: MID$)
+        BRANCH_IF_RANGE TOK_FRE, 2, pvm_fun_0       ; 0-arg functions ($71..$72: FRE, INKEY$)
 .ifdef enable_trig_functions
-        BRANCH_IF_RANGE TOK_SIN, 4, pvm_fun_1       ; 1-arg functions ($95..$98: SIN..ATN)
+        BRANCH_IF_RANGE TOK_SIN, 4, pvm_fun_1       ; 1-arg functions ($73..$76: SIN..ATN)
 .endif
         invoke_if_defined extension_pvm_functions
         BRANCH_IF TOK_NUM, @done

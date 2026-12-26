@@ -23,12 +23,12 @@ ICAX2  = $034B
 
 CIOV   = $E456
 
-TOK_OPEN  = $60
-TOK_CLOSE = $61
-TOK_XIO   = $62
-TOK_DOS   = $63
+TOK_OPEN  = $80
+TOK_CLOSE = $81
+TOK_XIO   = $82
+TOK_DOS   = $83
 
-.macro extension_statement_keywords
+.macro extension_keywords
 :       name_table_entry "OPEN"
 :       name_table_entry "CLOSE"
 :       name_table_entry "XIO"
@@ -64,21 +64,21 @@ pvm_xio:
         RETURN
 .endmacro
 
-.macro extension_statement_vectors_l
+.macro extension_vectors_l
         .byte   <(exec_open-1)
         .byte   <(exec_close-1)
         .byte   <(exec_xio-1)
         .byte   <(exec_dos-1)
 .endmacro
 
-.macro extension_statement_vectors_h
+.macro extension_vectors_h
         .byte   >(exec_open-1)
         .byte   >(exec_close-1)
         .byte   >(exec_xio-1)
         .byte   >(exec_dos-1)
 .endmacro
 
-.macro extension_statement_flags
+.macro extension_flags
         .byte   0                       ; OPEN + CLOSE
         .byte   0                       ; XIO + DOS
 .endmacro
