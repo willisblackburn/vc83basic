@@ -44,32 +44,34 @@ Constraints:
     - **Choice**: Use a lightweight 1-byte `parse_catch_sp` (or return-via-Carry for `parse_line`, checking overflow in `append_line_buffer` or via a catchable `on_raise` hook). Specifically, because `parse_pvm` only fails on `bcs` (already Carry-based!) and only `append_line_buffer` calls `raise ERR_LINE_TOO_LONG`, checking a single 1-byte `parse_no_raise` flag in `on_raise` (or having `try_parse_line` check `strlen` / save `S` before calling `parse_line` and letting `on_raise` restore `S` and return Carry set when `parse_catch_sp != 0`) costs ~15 bytes, handles *every* possible parse error (including `ERR_LINE_TOO_LONG` or `ERR_OUT_OF_RANGE` on line number > 32767) with zero changes to `append_line_buffer` or `run_pvm`!
     - **Alternative considered**: Threading Carry checks through every `append_line_buffer` call in `lexer.s` and `parser.s`. Rejected because it adds bytes at every call site in the 8K `apple2` core.
 
-### 3. VC83 REPL bottom-row cursor positioning (`vc83_serial_io.s` / `main.s`)
+### 3. VC83 REPL bottom-line cursor positioning (`vc83_serial_io.s` / `main.s`)
 - In `vc83_serial_io.s`, add a small helper `console_move_bottom` that checks `channel == 0` and `!is_channel_0_other`, then invokes `API_XIO` with `arg1 = XIO_MOVE`, `arg4 = $FF`.
 - Call `console_move_bottom`:
   - Inside `enable_console` (called by `on_raise` before printing `READY` or `ERR: ...`).
   - Before entering `immediate_mode` execution (via an optional `invoke_if_defined extension_before_immediate` hook in `main.s`, 0 bytes on non-VC83 targets).
-- Result: typing a valid program line at any cursor row updates the program silently and loops back to `readline` with the cursor on the next logical line; errors, `READY`, and immediate commands jump cleanly to `bottom_row` first.
+- Result: typing a valid program line at any cursor line updates the program silently and loops back to `readline` with the cursor on the next logical line; errors, `READY`, and immediate commands jump cleanly to `(0, bottom_line)` first.
 
 ### 4. `ED` architecture (`targets/vc83_serial/vc83_editor.s`)
-- **Extension registration**: Add `ED` (`TOK_ED`) in `vc83_serial.inc` (maintaining even extension keyword count in `extension_flags`). PVM accepts optional line-number expression: `GUARD TOK_COLON / GUARD TOK_EOL / CALL pvm_expression / RETURN`.
+- **Extension registration**: Add `ED` (`TOK_ED`) in `vc83_serial.inc` (maintaining even extension keyword count in `extension_flags`). PVM accepts optional line-number expression: `GUARD TOK_COLON / GUARD TOK_EOL / CALL pvm_expression / RETURN`. Also mirror the pinned OS zero-page console cursor addresses `con_line` (`$28`) and `con_cur_pos` (`$29`) and console XIOs `$22`–`$28` in `vc83_serial.inc`.
 - **State maintained in BSS** (small fixed footprint, no heap allocation):
-  - `ed_top_ptr` (2 bytes): pointer to the first program `Line` displayed at row 0.
+  - `ed_top_ptr` (2 bytes): pointer to the first program `Line` displayed at logical line 0.
   - `ed_cur_ptr` (2 bytes): pointer to the program `Line` currently under the cursor (or pointing at the `$FFFF` sentinel when on the trailing virtual blank line).
-  - `ed_cur_start_row` (1 byte) & `ed_cur_rows` (1 byte): physical row range of the current logical line on screen.
+  - `ed_vis_lines` (1 byte): count of complete logical lines currently rendered on screen from `ed_top_ptr`.
   - `ed_dirty` (1 byte): non-zero if the current logical line was edited since last commit.
   - `ed_new_line` (1 byte): non-zero when editing a newly opened blank line (via `Enter`) that does not yet have a `Line` record in program memory (its insertion target is `ed_cur_ptr`).
   - `ed_clip_len` (1 byte) + `ed_clip_buf` (240 bytes): single-line clipboard (statement text only, no line number).
-- **Complete-logical-line screen invariant**:
-  - When rendering downward from `ed_top_ptr`, `ED` formats each line with `list_line` (or `list_line_no_num` if `line->number == prev_number`), computes `rows = max(1, ceil(len / num_cols))`, and only draws the line if `next_row + rows <= num_rows`. Any leftover rows at the bottom remain blank.
-  - When `INSERT_CHAR` returns `A = 1` (row pushed off bottom) or `REPLACE_LINE` returns `delta > 0`, `ED` re-scans visible rows from `ed_top_ptr` and blanks any clipped partial rows at the bottom.
-  - When `DELETE_CHAR` returns `A = $FF` (row collapsed) or `REPLACE_LINE` returns `delta < 0`, `ED` checks if the next program line after the last visible line now fits in the newly vacated bottom row(s) and draws it.
-  - When `INSERT_CHAR` returns `A = 2` (screen scrolled up 1 row to make room at bottom), `ED` advances `ed_top_ptr` past any line scrolled off row 0 and blanks any partial top rows (or redraws cleanly from the new `ed_top_ptr`).
+  - Current logical line index and character offset are read directly from the pinned OS zero-page addresses `con_line` (`$28`) and `con_cur_pos` (`$29`), so `ED` does not duplicate physical row tracking.
+- **Complete-logical-line screen invariant** (aligned with `T:`'s logical-line XIOs):
+  - All `T:` XIOs (`XIO_MOVE`, `XIO_CONSOLE_INSERT_ROW`, `XIO_CONSOLE_DELETE_ROW`) operate directly in logical-line indices, and `T:` scroll-up deletes logical line 0 in full (all of its physical rows).
+  - When rendering downward from `ed_top_ptr`, `ED` formats each line with `list_line` (or `list_line_no_num` if `line->number == prev_number`), computes `rows = max(1, ceil(len / num_cols))` (with `num_cols` / `num_rows` read from Layer 2 VCGA registers on `ED` entry), and only draws the line if `next_row + rows <= num_rows`. Any leftover rows at the bottom remain blank.
+  - When `INSERT_CHAR` returns `A = 1` (row added below, pushing lower lines down; `T:` blanks any bottom line partially pushed off screen) or `REPLACE_LINE` returns `delta > 0`, `ED` recomputes `ed_vis_lines` from `ed_top_ptr`.
+  - When `DELETE_CHAR` returns `A = $FF` (row collapsed) or `REPLACE_LINE` returns `delta < 0`, `ED` checks if the next program line after the last visible line now fits in the newly vacated bottom row(s) and renders it via `XIO_MOVE` + `XIO_CONSOLE_REPLACE_LINE`.
+  - When `INSERT_CHAR` returns `A = 2` (or `REPLACE_LINE` scrolls at the bottom), `T:` has scrolled logical line 0 completely off screen (decrementing `con_line`), so `ED` simply advances `ed_top_ptr` by one program line (or by the number of scrolled top lines) and updates `ed_vis_lines` — no partial top rows ever exist.
 - **Commit & suffix group renumbering flow**:
   1. Call `T: XIO_CONSOLE_READ_LINE` (`arg2 = 0`) into `buffer`, NUL-terminate.
   2. If empty (`len == 0`):
-     - If `!ed_new_line` and `ed_cur_ptr` is not sentinel: delete `ed_cur_ptr` via `shrink_a`, delete its physical rows via `XIO_CONSOLE_DELETE_ROW`, and pull next line into bottom if space opened. If the deleted line was the first of a group, re-render the new first line of that group so its line number becomes visible!
-     - If `ed_new_line`: remove the blank screen row via `XIO_CONSOLE_DELETE_ROW`, clear `ed_new_line`.
+     - If `!ed_new_line` and `ed_cur_ptr` is not sentinel: delete `ed_cur_ptr` via `shrink_a`, delete its logical line via `XIO_CONSOLE_DELETE_ROW` (`arg2 = $FF`, `arg3 = 1`), and pull next line into bottom if space opened. If the deleted line was the first of a group, re-render the new first line of that group so its line number becomes visible!
+     - If `ed_new_line`: remove the blank logical line via `XIO_CONSOLE_DELETE_ROW` (`arg2 = $FF`, `arg3 = 1`), clear `ed_new_line`.
   3. If non-empty: call `try_parse_line`:
      - On Carry set: construct a `TOK_ERR` line in `line_buffer` preserving any parsed line number (or `$FFFF` if none) followed by `TOK_ERR` + raw text from `buffer` (after any parsed line number prefix), truncated if needed to `MAX_LINE_LENGTH`.
   4. Determine target line number `new_num` and whether renumbering/relocation is needed:
@@ -89,12 +91,12 @@ Constraints:
   - Printable ASCII (`$20`–`$7E`) -> `XIO_CONSOLE_INSERT_CHAR`, `ed_dirty = 1`
   - Backspace (`$7F` / `$08`) -> `XIO_CONSOLE_DELETE_CHAR` (`arg2 = 0`), `ed_dirty = 1`
   - Left (`$86`) / Right (`$87`) / Shift+Left (`$96`) / Shift+Right (`$97`) -> `XIO_CONSOLE_CURSOR`
-  - Up (`$84`) / Down (`$85`) -> if moving out of `[ed_cur_start_row .. ed_cur_start_row + ed_cur_rows - 1]` and `ed_dirty`, commit first (which may relocate + redraw); then step cursor and update `ed_cur_ptr` (scrolling program window if hitting row `0` or last visible line)
+  - Up (`$84`) / Down (`$85`) -> save `prev_line = con_line` and call `XIO_CONSOLE_CURSOR`. If `con_line == prev_line` and `A == 0`, stayed within a wrapped logical line (done!). Otherwise the move crossed out of the logical line (or hit screen edge `$FF`/`$01`): if `ed_dirty`, move back to `prev_line` via `XIO_MOVE(0, prev_line)` and commit first (which may relocate + redraw), then apply the Up/Down move and update `ed_cur_ptr` (scrolling via `XIO_CONSOLE_INSERT_ROW(0)` / `XIO_CONSOLE_DELETE_ROW(0, 1)` when stepping past line `0` or `ed_vis_lines - 1`).
   - Shift+Up (`$94`) / Shift+Down (`$95`) -> commit if dirty, advance/rewind `ed_top_ptr` by ~screen height, redraw
-  - Enter (`$0A`) -> commit if dirty (unless blank uncommitted line); insert a new blank physical row after `ed_cur_start_row + ed_cur_rows - 1` via `XIO_CONSOLE_INSERT_ROW`, set `ed_new_line = 1`, point `ed_cur_ptr` to the line after the committed line, cursor at `(0, new_row)`
-  - `Ctrl+K` (`$0B`) -> read logical line, copy slice from current logical cursor offset to end into `ed_clip_buf`, truncate line on screen via `XIO_CONSOLE_REPLACE_LINE` (restoring cursor at truncation point), `ed_dirty = 1`
+  - Enter (`$0A`) -> commit if dirty (unless blank uncommitted line); insert a new blank logical line at `con_line + 1` via `XIO_CONSOLE_INSERT_ROW` (scrolling top logical line off if at bottom edge, advancing `ed_top_ptr` if `con_line` decremented), move cursor to `(0, new_line)` via `XIO_MOVE`, set `ed_new_line = 1`, point `ed_cur_ptr` to the line after the committed line
+  - `Ctrl+K` (`$0B`) -> save `cut_pos = con_cur_pos` (`$29`), read logical line via `XIO_CONSOLE_READ_LINE` (`arg2 = 0`), copy slice `buffer[cut_pos .. len-1]` into `ed_clip_buf`, truncate line on screen via `XIO_CONSOLE_REPLACE_LINE` (`io_len = cut_pos`), restore cursor via `XIO_MOVE(cut_pos, con_line)`, `ed_dirty = 1`
   - `Ctrl+C` (`$03`) -> read logical line, strip leading line number + space if present, store in `ed_clip_buf`
-  - `Ctrl+X` (`$18`) -> copy statement text (minus line number) into `ed_clip_buf`, delete current line from program + screen (re-showing line number on next line if deleted line was a group header)
+  - `Ctrl+X` (`$18`) -> copy statement text (minus line number) into `ed_clip_buf`, delete current line from program + screen via `XIO_CONSOLE_DELETE_ROW` (re-showing line number on next line if deleted line was a group header)
   - `Ctrl+V` (`$16`) -> loop over `ed_clip_buf` calling `XIO_CONSOLE_INSERT_CHAR`, `ed_dirty = 1`
   - `ESC` (`$1B`) -> commit if dirty, move to bottom/clear, exit to `PS_READY`
 

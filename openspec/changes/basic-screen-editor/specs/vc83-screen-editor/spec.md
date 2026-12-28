@@ -7,7 +7,7 @@ Defines the VC83 full-screen BASIC program editor (`ED`) and VC83 REPL console-b
 ## ADDED Requirements
 
 ### Requirement: REPL avoids clobbering prior screen lines on output
-On VC83 targets using `T:`, BASIC SHALL leave the cursor wherever `T: READLINE` placed it when a program line is entered without output, and SHALL move the cursor to `bottom_row` (`XIO_MOVE` with `arg4 = $FF`) before printing `READY`, error messages, or running immediate-mode statements.
+On VC83 targets using `T:`, BASIC SHALL leave the cursor wherever `T: READLINE` placed it when a program line is entered without output, and SHALL move the cursor to `bottom_line` (`XIO_MOVE` with `arg4 = $FF`) before printing `READY`, error messages, or running immediate-mode statements.
 
 #### Scenario: Editing consecutive lines in a console LISTing
 - **WHEN** a user runs `LIST`, cursors up to line 10, edits it, and presses Enter
@@ -15,7 +15,7 @@ On VC83 targets using `T:`, BASIC SHALL leave the cursor wherever `T: READLINE` 
 
 #### Scenario: Output moves to bottom of console first
 - **WHEN** a user cursors up to an earlier line and submits an immediate command (`PRINT 1+1`) or a line with a syntax error
-- **THEN** BASIC SHALL move the cursor to `(0, bottom_row)` on `T:` before printing output or `ERR:` / `READY` so existing lines above are not overwritten
+- **THEN** BASIC SHALL move the cursor to `(0, bottom_line)` on `T:` before printing output or `ERR:` / `READY` so existing lines above are not overwritten
 
 ### Requirement: ED command enters and exits full-screen editor mode
 VC83 BASIC SHALL provide an `ED` extension statement (`ED` or `ED <line_number>`) available when the program is not running (or stopping into editor cleanly), opening a full-screen program editing session over `T:` and exiting back to `READY` on `ESC`.
@@ -60,7 +60,7 @@ Whenever the cursor leaves a modified logical line (via Up, Down, Enter, Page Up
 
 #### Scenario: Clearing all text on a line deletes it
 - **WHEN** the user deletes all characters on a program line in `ED` and leaves the line
-- **THEN** `ED` SHALL remove that line from program memory and delete its physical row(s) from the screen (pulling subsequent program lines up to fill the screen)
+- **THEN** `ED` SHALL remove that line from program memory and delete the logical line from the screen via `T: XIO_CONSOLE_DELETE_ROW` (pulling subsequent program lines up to fill the screen)
 
 ### Requirement: Suffix group renumbering and sorted relocation on line-number edits
 When a line committed in `ED` adds, changes, or deletes a line number, `ED` SHALL renumber from that line through the end of its current line-number group (leaving earlier lines in the group unchanged), move the renumbered lines to maintain sorted order, scroll the screen to their new position, and then apply the triggering cursor movement.

@@ -12,7 +12,7 @@
 
 ## 3. VC83 REPL Console-Bottom Integration
 
-- [ ] 3.1 Add `T:` console XIO constants (`$22`–`$28`) to `targets/vc83_serial/vc83_serial.inc`, add `console_move_bottom` (`XIO_MOVE` with `arg4 = $FF` when channel 0 is `T:`) in `targets/vc83_serial/vc83_serial_io.s`, and invoke it in `enable_console` and via an `extension_before_immediate` hook in `src/main.s` before executing immediate-mode statements. Verify in the VC83 simulator that cursoring up into a `LIST`ing and editing consecutive numbered lines leaves the cursor advancing line-by-line while `PRINT`, errors, and `READY` jump to `bottom_row` without clobbering the listing.
+- [ ] 3.1 Add `T:` console XIO constants (`$22`–`$28`) and pinned OS ZP cursor addresses (`con_line` `$28`, `con_cur_pos` `$29`) to `targets/vc83_serial/vc83_serial.inc`, add `console_move_bottom` (`XIO_MOVE` with `arg4 = $FF` when channel 0 is `T:`) in `targets/vc83_serial/vc83_serial_io.s`, and invoke it in `enable_console` and via an `extension_before_immediate` hook in `src/main.s` before executing immediate-mode statements. Verify in the VC83 simulator that cursoring up into a `LIST`ing and editing consecutive numbered lines leaves the cursor advancing line-by-line while `PRINT`, errors, and `READY` jump to `bottom_line` without clobbering the listing.
 
 ## 4. VC83 `ED` Full-Screen Program Editor
 

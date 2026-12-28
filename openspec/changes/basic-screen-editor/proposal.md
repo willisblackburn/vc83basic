@@ -14,7 +14,7 @@ Entering and editing VC83 BASIC programs currently relies solely on line-numbere
   - Add a core statement token `TOK_ERR` (`ERR`) that slurps raw source text to EOL (like `REM`/`DATA`), lists as `ERR <text>`, and jumps to `raise_syntax_error` if reached during execution.
   - Add a non-raising `parse_line` entry point so `ED` can catch syntax errors and store the raw text as a `TOK_ERR` line instead of unwinding to `READY`.
 - **VC83 target — REPL console integration**:
-  - Before printing `READY`, errors, or executing immediate-mode output on `T:`, move the console cursor to `bottom_row` via `T:` XIO so cursor-up editing of a `LIST`ing does not clobber lines on screen when output is produced, while silent program-line edits leave the cursor on the next logical line.
+  - Before printing `READY`, errors, or executing immediate-mode output on `T:`, move the console cursor to `bottom_line` via `T:` XIO so cursor-up editing of a `LIST`ing does not clobber lines on screen when output is produced, while silent program-line edits leave the cursor on the next logical line.
 - **VC83 target — `ED` full-screen program editor**:
   - Add the `ED` extension command (`ED` or `ED <line_number>`) in `targets/vc83_serial/` built directly on `T:` logical-line XIOs and `API_GET`.
   - Maintain a complete-logical-line screen invariant (never drawing partially clipped logical lines at the top or bottom of the screen).
@@ -34,7 +34,7 @@ Entering and editing VC83 BASIC programs currently relies solely on line-numbere
 
 ## Impact
 
-- **Depends on**: `vc83os` change `console-logical-lines` (for `T:` logical-line XIOs, `bottom_row` positioning, and blinking cursor in `GET`). Core capabilities (`duplicate-line-numbers`, `error-line-token`) are platform-independent and testable via `make test` and `make expect_test` on `sim6502` immediately.
+- **Depends on**: `vc83os` change `console-logical-lines` (for `T:` logical-line XIOs, `bottom_line` positioning, fixed `$28`/`$29` cursor ZP addresses, and blinking cursor in `GET`). Core capabilities (`duplicate-line-numbers`, `error-line-token`) are platform-independent and testable via `make test` and `make expect_test` on `sim6502` immediately.
 - **Affected BASIC core code**: `src/constants.m4`, `src/lexer.s`, `src/parser.s`, `src/dispatch.s`, `src/program.s`, `src/list.s`, `src/main.s`, plus unit and expect tests.
 - **Affected VC83 target code**: `targets/vc83_serial/vc83_serial.inc`, `targets/vc83_serial/vc83_serial_io.s`, `targets/vc83_serial/vc83_serial_extension.s`, and a new `targets/vc83_serial/vc83_editor.s`.
 - **Code size**: Core changes stay compact (~50–70 bytes; `TOK_ERR` makes `core_dispatch_count` even, filling the existing padding nybble in `dispatch_flags` at zero flag-table cost). `ED` lives entirely in the VC83 target extension.
