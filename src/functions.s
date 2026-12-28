@@ -11,10 +11,46 @@ fun_adr:
         rts
 
 fun_asc:
-        ldy     #0
-        lda     (S0),y                  ; Get first character of string
+        jsr     evaluate_expression     ; Evaluate s$ -> S0 (header ptr)
+        lda     expr_type               ; Verify s$ is a string
+        beq     @type_mismatch
+        jsr     peek_byte               ; Optional pos argument present?
+        cmp     #TOK_COMMA
+        beq     @has_pos
+        lday    S0                      ; Load string data ptr -> S0, length -> A
+        jsr     load_s0
+        sta     D                       ; Save length in D
+        lda     #0                      ; Default offset = 0 (1-based pos 1)
+        beq     @check_bounds           ; Unconditional
+
+@has_pos:
+        jsr     push_string_s0          ; Push s$ on value stack (GC safe)
+        inc     line_pos                ; Skip comma
+        jsr     evaluate_expression     ; Evaluate pos -> FP0
+        jsr     require_number          ; Verify pos is numeric
+        jsr     truncate_fp_to_int      ; pos in AX (1-based)
+        cpx     #0                      ; Reject negative or >= 256
+        bne     @out_of_range
+        sec
+        sbc     #1                      ; Convert 1-based to 0-based (0..254)
+        bcc     @out_of_range           ; Reject pos = 0
+        pha                             ; Save 0-based offset
+        jsr     pop_string_s0           ; Pop relocated s$: S0 = data ptr, A = len
+        sta     D                       ; Save length in D
+        pla                             ; Recover 0-based offset
+@check_bounds:
+        cmp     D                       ; offset < len?
+        bcs     @out_of_range
+        tay                             ; Offset in Y
+        lda     (S0),y                  ; Get byte at offset Y
         ldx     #0                      ; Zero-extend to 16 bits
         rts
+
+@type_mismatch:
+        jmp     raise_type_mismatch
+
+@out_of_range:
+        jmp     raise_out_of_range
 
 fun_chr_s:
         pha                             ; Park the character

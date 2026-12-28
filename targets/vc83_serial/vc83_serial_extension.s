@@ -1026,48 +1026,96 @@ io_out_of_range:
         jmp     raise_out_of_range
 
 ; ===========================================================================
-; BUF$(b1 [, b2, ...])
-; Packs byte arguments (0..255) into a newly allocated string using the 6502
-; hardware stack.
+; BUF$(arg1 [, arg2, ...])
+; Packs byte (0..255) and string arguments into a newly allocated string
+; using the BASIC value stack (GC-safe, up to 255 bytes).
 ; ===========================================================================
 fun_buf_s:
-        lda     #0                      ; Initialize byte count on stack
-        pha
-@loop:
-        jsr     eval_byte_arg           ; Evaluate next byte argument (0..255)
-        tay                             ; Save byte in Y
-        pla                             ; Pull current byte count
-        inc     A                       ; Increment count
-        phy                             ; Push byte onto hardware stack
-        pha                             ; Push updated count on top
-        tsx                             ; Check hardware stack pointer
-        bpl     @stack_error            ; Error if stack grew below $80
-        jsr     peek_byte               ; Check for TOK_COMMA (more arguments)
-        cmp     #TOK_COMMA
-        bne     @done                   ; TOK_RPAREN -> finished
-        inc     line_pos                ; Skip comma
-        bra     @loop
+pack_arg_list:
+        lda     #0
+        pha                             ; Stack+2: arg_count = 0
+        pha                             ; Stack+1: total_len = 0
+@eval_loop:
+        jsr     evaluate_expression     ; Evaluate next arg (number or string)
+        lda     expr_type
+        bne     @is_string
+        jsr     require_byte_fp0        ; Numeric: validate 0..255 (AX = 0..255)
+        jsr     push_int_fp0            ; Re-encode clean FP0 and push onto value stack
+        lda     #1                      ; Byte contributes 1
+        bra     @add_len
 
-@done:
-        pla                             ; Pull total byte count
-        jsr     string_alloc_for_copy   ; Allocate string, dst_ptr = data, Y = len
-@copy:
+@is_string:
+        jsr     push_string_s0          ; Push string on value stack (GC-safe)
+        lday    S0
+        jsr     load_s0                 ; A = string length (0..255)
+@add_len:
+        tsx
+        clc
+        adc     $101,x                  ; total_len += arg_len
+        bcs     @overflow               ; Exceeds 255 bytes -> ERR_OUT_OF_RANGE
+        sta     $101,x
+        inc     $102,x                  ; arg_count++
+        jsr     peek_byte
+        cmp     #TOK_COMMA              ; More arguments?
+        bne     @alloc
+        inc     line_pos                ; Skip comma
+        bra     @eval_loop
+
+@overflow:
+        jmp     raise_out_of_range
+
+@alloc:
+        pla                             ; A = total_len (0..255)
+        jsr     string_alloc_for_copy   ; Allocate string at string_ptr, dst_ptr = data
+        clc
+        adc     dst_ptr                 ; Advance dst_ptr to end of string data
+        sta     dst_ptr
+        bcc     @ptr_ok
+        inc     dst_ptr+1
+@ptr_ok:
+        pla                             ; A = arg_count
+        sta     arg1                    ; Safe: no further expression evaluation
+@pop_loop:
+        ldx     stack_pos               ; Peek type of top Value on value stack
+        lda     stack+Value::type,x
+        bne     @pop_string
+        jsr     pop_int_fp0             ; Pop byte (0..255) into A
+        ldx     dst_ptr                 ; Decrement dst_ptr by 1
+        bne     @dec_lo
+        dec     dst_ptr+1
+@dec_lo:
+        dec     dst_ptr
+        sta     (dst_ptr)               ; Store byte
+        bra     @next_pop
+
+@pop_string:
+        jsr     pop_string_s0           ; S0 = data ptr, A = string length
+        beq     @next_pop               ; Empty string: nothing to copy
+        tay                             ; Save length in Y
+        sty     arg2
+        sec
+        lda     dst_ptr                 ; Move dst_ptr back by length
+        sbc     arg2
+        sta     dst_ptr
+        bcs     @copy_str
+        dec     dst_ptr+1
+@copy_str:
         dey
-        pla                             ; Pull bytes in reverse order (Y-1 down to 0)
+        lda     (S0),y                  ; Copy string bytes into buffer
         sta     (dst_ptr),y
         tya
-        bne     @copy
+        bne     @copy_str
+@next_pop:
+        dec     arg1
+        bne     @pop_loop
         rts
-
-@stack_error:
-        jmp     raise_stack
 
 ; ===========================================================================
 ; SPI / I2C Helper Routines
 ; ===========================================================================
 check_io_port:
         cmp     #16                     ; Verify port is in range 0..15
-        bcs     io_out_of_range
+        bcs     io_range_err
         ora     #$D0                    ; Map to Window D page ($D0..$DF)
         sta     io_ptr+1
         stz     io_ptr
@@ -1099,6 +1147,9 @@ exec_exec:
 io_error:
         jmp     raise_io_error
 
+io_range_err:
+        jmp     raise_out_of_range
+
 eval_next_string_arg:
         inc     line_pos                ; Skip TOK_COMMA
         jsr     evaluate_expression     ; Evaluate string expression -> S0
@@ -1122,48 +1173,41 @@ require_byte_fp0:
         jsr     require_int_fp0         ; Convert numeric FP0 to 16-bit int in AX
 require_byte_ax:
         cpx     #0                      ; Verify value is in range 0..255
-        bne     io_out_of_range
+        bne     io_range_err
         rts
 
 pop_byte_fp0:
         jsr     pop_int_fp0             ; Pop numeric value and truncate to AX
         bra     require_byte_ax
 
-prepare_write_transfer:
-        stx     arg1                    ; Store transfer flags in arg1
-        jsr     set_io_buffer_s0        ; Set io_ptr = S0, io_len = A
-        jmp     pop_byte_fp0            ; Pop port (0..255) into A
-
-set_io_buffer_s0:
-        sta     io_len                  ; Set low byte of transfer length
-        stz     io_len+1                ; High byte of transfer length = 0
-        mvax    S0, io_ptr              ; Point io_ptr to string data buffer
-        rts
-
-alloc_copy_s0:
-        jsr     push_string_s0          ; Push source string on value stack
-        lday    S0
-        jsr     load_s0                 ; A = source string length
-        jsr     string_alloc_for_copy   ; Allocate string (string_ptr), dst_ptr = data
-        jsr     pop_string_s0           ; Pop relocated source string: S0 = data
-        tay                             ; Length in Y
-        ldax    S0                      ; Source data pointer in AX
-        jmp     copy_y_from             ; Copy Y bytes from AX to dst_ptr
-
 ; ===========================================================================
-; SPIWRITE port, tx$
-; I2CWRITE port, tx$
-; Transmits tx$ as a complete SPI or I2C write transaction.
-; PROLOG_POP_STRING pops tx$ into S0 (data ptr) and A (length); port is on stack.
+; SPIWRITE port, arg1 [, arg2, ...]
+; I2CWRITE port, arg1 [, arg2, ...]
+; Transmits mixed byte (0..255) and string arguments as a single SPI or I2C
+; write transaction.
 ; ===========================================================================
 exec_spiwrite:
         ldx     #SPI_WRITE_ONLY         ; Discard received bytes, release CS
-        jsr     prepare_write_transfer  ; Set io_ptr/io_len, arg1 = X, pop port
-        jmp     call_spixfer
+        bra     do_bus_write
 
 exec_i2cwrite:
         ldx     #0                      ; Write with START and STOP
-        jsr     prepare_write_transfer  ; Set io_ptr/io_len, arg1 = X, pop port
+do_bus_write:
+        phx                             ; Save transfer flags
+        jsr     eval_byte_arg           ; Evaluate port (0..15)
+        pha                             ; Save port
+        inc     line_pos                ; Skip comma
+        jsr     pack_arg_list           ; Pack mixed byte/string args into string_ptr
+        lday    string_ptr
+        jsr     load_s0                 ; S0 = data ptr, A = total length
+        jsr     set_io_buffer_s0        ; Set io_ptr = S0, io_len = A
+        pla                             ; Restore port
+        plx                             ; Restore transfer flags
+        stx     arg1
+        cpx     #0                      ; I2C (flags=0) or SPI (flags=SPI_WRITE_ONLY)?
+        beq     @i2c
+        jmp     call_spixfer
+@i2c:
         jmp     call_i2cxfer
 
 ; ===========================================================================
@@ -1176,14 +1220,15 @@ exec_i2cwrite:
 fun_space_s:
         jsr     require_byte_ax         ; Verify length in AX is 0..255
         ldy     #' '                    ; Fill byte = space ($20)
-        phy                             ; Save fill byte
-        bra     string_fill
+        bra     alloc_filled_string
 
 fun_string_s:
         jsr     require_byte_ax         ; Verify fill byte is 0..255
         pha                             ; Save fill byte
         jsr     pop_byte_fp0            ; Pop length (0..255) into A
-string_fill:
+        ply                             ; Fill byte in Y
+alloc_filled_string:
+        phy                             ; Save fill byte across string_alloc_for_copy
         jsr     string_alloc_for_copy   ; Allocate string, dst_ptr = data, Y = len
         pla                             ; Restore fill byte
         cpy     #0                      ; Empty string?
@@ -1199,34 +1244,116 @@ io_type_mismatch:
         jmp     raise_type_mismatch
 
 ; ===========================================================================
-; SPI$(port, [cmd$,] tx$)
-; Executes a full-duplex SPI exchange (2 args) or command-then-exchange (3 args)
-; and returns the received bytes as a string.
+; SPI$(port, n)
+; SPI$(port, tx$)
+; SPI$(port, out, n [, fill])
+; SPI$(port, out, tx$)
+; Executes a full-duplex SPI exchange or dummy-byte read, optionally preceded
+; by a write phase (out = byte 0..255 or string) with CS held low.
 ; ===========================================================================
+set_io_buffer_s0:
+        sta     io_len                  ; Set low byte of transfer length
+        stz     io_len+1                ; High byte of transfer length = 0
+        mvax    S0, io_ptr              ; Point io_ptr to string data buffer
+        rts
+
+set_io_buffer_byte:
+        sta     tmp_l                   ; Store single byte in scratch
+        mva     #1, io_len
+        stz     io_len+1
+        mvax    #tmp_l, io_ptr
+        rts
+
+alloc_copy_s0:
+        jsr     push_string_s0          ; Push source string on value stack
+        lday    S0
+        jsr     load_s0                 ; A = source string length
+        jsr     string_alloc_for_copy   ; Allocate string (string_ptr), dst_ptr = data
+        jsr     pop_string_s0           ; Pop relocated source string: S0 = data
+        tay                             ; Length in Y
+        ldax    S0                      ; Source data pointer in AX
+        jmp     copy_y_from             ; Copy Y bytes from AX to dst_ptr
+
 fun_spi_s:
         jsr     eval_byte_arg           ; Evaluate port (0..15)
         pha                             ; Save port
-        jsr     eval_next_string_arg    ; Skip comma, evaluate 2nd arg
+        inc     line_pos                ; Skip comma
+        jsr     evaluate_expression     ; Evaluate 2nd arg (tx$, n, or out)
         jsr     peek_byte
-        cmp     #TOK_COMMA              ; Check if 3rd argument is present
-        bne     @two_args
+        cmp     #TOK_COMMA              ; 3 or 4 arguments?
+        beq     @three_or_four
 
-        ; 3 arguments: SPI$(port, cmd$, tx$)
-        jsr     push_string_s0          ; Push cmd$ on value stack (GC safe)
-        jsr     eval_next_string_arg    ; Skip comma, evaluate tx$
+        ; 2 arguments: SPI$(port, tx$) or SPI$(port, n)
+        lda     expr_type
+        bne     @two_string
+        jsr     require_byte_fp0        ; 2nd arg is numeric n (0..255)
+        ldy     #0                      ; Default fill = $00
+        jsr     alloc_filled_string     ; Allocate n zero bytes at string_ptr
+        bra     @exchange
+
+@two_string:
         jsr     alloc_copy_s0           ; Allocate copy of tx$ at string_ptr
-        jsr     pop_string_s0           ; Pop cmd$: S0 = data ptr, A = length
-        beq     @exchange               ; Skip Phase 1 if cmd$ is empty
+        bra     @exchange
+
+@three_or_four:
+        ; 3 or 4 arguments: arg 2 is out (byte or string)
+        lda     expr_type
+        bne     @out_is_string
+        jsr     require_byte_fp0        ; Validate out byte (0..255)
+        pha                             ; Push out byte
+        lda     #0                      ; Flag: 0 = byte
+        bra     @push_out_flag
+
+@out_is_string:
+        jsr     push_string_s0          ; Push out$ on value stack (GC safe)
+        lda     #1                      ; Flag: 1 = string
+@push_out_flag:
+        pha                             ; Save out type flag
+        inc     line_pos                ; Skip comma
+        jsr     evaluate_expression     ; Evaluate 3rd arg (tx$ or n)
+        lda     expr_type
+        bne     @arg3_string
+
+        ; 3rd arg is numeric n (0..255), optional 4th arg is fill (0..255)
+        jsr     require_byte_fp0
+        pha                             ; Save n
+        jsr     peek_byte
+        cmp     #TOK_COMMA              ; 4th arg (fill) present?
+        beq     @has_fill
+        lda     #0                      ; Default fill = $00
+        bra     @alloc_fill
+
+@has_fill:
+        jsr     eval_next_byte_arg      ; Skip comma, evaluate fill (0..255)
+@alloc_fill:
+        tay                             ; Fill byte in Y
+        pla                             ; Restore n into A
+        jsr     alloc_filled_string     ; Allocate n bytes filled with fill
+        bra     @write_out
+
+@arg3_string:
+        ; 3rd arg is string tx$; 4th arg is invalid
+        jsr     peek_byte
+        cmp     #TOK_COMMA
+        beq     @type_err
+        jsr     alloc_copy_s0           ; Allocate copy of tx$ at string_ptr
+
+@write_out:
+        pla                             ; Pull out type flag (0 = byte, 1 = string)
+        bne     @write_out_str
+        pla                             ; Pull out byte
+        jsr     set_io_buffer_byte      ; Point io_ptr to 1-byte scratch
+        bra     @do_phase1
+
+@write_out_str:
+        jsr     pop_string_s0           ; Pop out$: S0 = data ptr, A = length
+        beq     @exchange               ; Skip Phase 1 if out$ is empty
         jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = A
+@do_phase1:
         mva     #SPI_WRITE_ONLY | SPI_CS_HOLD, arg1
         tsx
         lda     $101,x                  ; Read port from stack
-        jsr     call_spixfer            ; Phase 1: write cmd$ and hold CS low
-        bra     @exchange
-
-@two_args:
-        ; 2 arguments: SPI$(port, tx$)
-        jsr     alloc_copy_s0           ; Allocate copy of tx$ at string_ptr
+        jsr     call_spixfer            ; Phase 1: write out and hold CS low
 
 @exchange:
         lday    string_ptr
@@ -1236,46 +1363,60 @@ fun_spi_s:
         pla                             ; Restore port
         jmp     call_spixfer
 
+@type_err:
+        jmp     raise_type_mismatch
+
 
 ; ===========================================================================
-; I2C$(port, [tx$,] rx_len)
-; Executes an I2C read (2 args) or write-then-repeated-start-read (3 args)
-; and returns the received bytes as a string.
+; I2C$(port, n)
+; I2C$(port, out, n)
+; Executes an I2C read (2 args) or write-then-repeated-start-read (3 args,
+; with out as byte 0..255 or string) and returns the received bytes as a string.
 ; ===========================================================================
 fun_i2c_s:
         jsr     eval_byte_arg           ; Evaluate port (0..15)
         pha                             ; Save port
         inc     line_pos                ; Skip comma
-        jsr     evaluate_expression     ; Evaluate 2nd arg (rx_len or tx$)
+        jsr     evaluate_expression     ; Evaluate 2nd arg (n or out)
         jsr     peek_byte
         cmp     #TOK_COMMA              ; Check if 3rd argument is present
         beq     @three_args
 
-        ; 2 arguments: I2C$(port, rx_len)
-        jsr     require_byte_fp0        ; Verify rx_len is numeric 0..255
+        ; 2 arguments: I2C$(port, n)
+        jsr     require_byte_fp0        ; Verify n is numeric 0..255
         jsr     string_alloc_for_copy   ; Allocate RX string at string_ptr
         bra     @read_phase
 
 @three_args:
-        ; 3 arguments: I2C$(port, tx$, rx_len)
-        lda     expr_type               ; Verify tx$ is a string
-        beq     io_type_mismatch
-        jsr     push_string_s0          ; Push tx$ on value stack (GC safe)
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate rx_len (0..255)
+        ; 3 arguments: I2C$(port, out, n)
+        lda     expr_type               ; 0 = numeric byte, 1 = string
+        bne     @out_string
+        jsr     require_byte_fp0        ; Validate out byte (0..255)
+        pha                             ; Save out byte
+        jsr     eval_next_byte_arg      ; Skip comma, evaluate n (0..255)
         jsr     string_alloc_for_copy   ; Allocate RX string at string_ptr
-        jsr     pop_string_s0           ; Pop tx$: S0 = data ptr, A = length
-        beq     @read_phase             ; Skip write phase if tx$ is empty
+        pla                             ; Restore out byte
+        jsr     set_io_buffer_byte      ; Point io_ptr to 1-byte scratch
+        bra     @do_write_phase
+
+@out_string:
+        jsr     push_string_s0          ; Push out$ on value stack (GC safe)
+        jsr     eval_next_byte_arg      ; Skip comma, evaluate n (0..255)
+        jsr     string_alloc_for_copy   ; Allocate RX string at string_ptr
+        jsr     pop_string_s0           ; Pop out$: S0 = data ptr, A = length
+        beq     @read_phase             ; Skip write phase if out$ is empty
         jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = A
-        mva     #I2C_NO_STOP, arg1      ; Write tx$ without STOP
+@do_write_phase:
+        mva     #I2C_NO_STOP, arg1      ; Write out without STOP
         tsx
         lda     $101,x                  ; Read port from stack
-        jsr     call_i2cxfer            ; Phase 1: START + addr+W + tx$
+        jsr     call_i2cxfer            ; Phase 1: START + addr+W + out
 
 @read_phase:
         lday    string_ptr
-        jsr     load_s0                 ; S0 = string_ptr + 1, A = rx_len
-        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = rx_len
-        mva     #I2C_READ, arg1         ; Read rx_len bytes with STOP at end
+        jsr     load_s0                 ; S0 = string_ptr + 1, A = n
+        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = n
+        mva     #I2C_READ, arg1         ; Read n bytes with STOP at end
         pla                             ; Restore port
         jmp     call_i2cxfer
 
@@ -1640,5 +1781,299 @@ fun_hex_s:
         dex
         bne     @copy_loop
         rts
+
+; ===========================================================================
+; LE(s$ [, pos, len])
+; BE(s$ [, pos, len])
+; Extracts an unsigned 1..4 byte little-endian or big-endian integer from s$.
+; In 1-arg form, pos defaults to 1 and len defaults to LEN(s$).
+; ===========================================================================
+fun_be:
+        lda     #1                      ; Endian flag: 1 = big-endian
+        bra     le_be_common
+
+fun_le:
+        lda     #0                      ; Endian flag: 0 = little-endian
+le_be_common:
+        pha                             ; Save endian flag
+        jsr     evaluate_expression     ; Evaluate s$
+        lda     expr_type
+        beq     @type_err               ; Must be a string
+        jsr     peek_byte
+        cmp     #TOK_COMMA              ; 3-argument form?
+        beq     @three_args
+
+        ; 1-argument form: whole string (must be 1..4 bytes)
+        lday    S0
+        jsr     load_s0                 ; S0 = data ptr, A = strlen
+        jsr     require_width_1_to_4    ; Verify 1 <= len <= 4
+        sta     D                       ; D = len
+        stz     E                       ; E = 0-based offset = 0
+        bra     @unpack
+
+@three_args:
+        jsr     push_string_s0          ; Push s$ on value stack (GC safe)
+        jsr     eval_next_byte_arg      ; Skip comma, evaluate 1-based pos (0..255)
+        sec
+        sbc     #1                      ; Convert to 0-based offset
+        bcc     le_be_range_err         ; Reject pos = 0
+        pha                             ; Save 0-based offset
+        jsr     eval_next_byte_arg      ; Skip comma, evaluate len
+        jsr     require_width_1_to_4    ; Verify 1 <= len <= 4
+        sta     D                       ; D = len
+        jsr     pop_string_s0           ; Pop relocated s$: S0 = data ptr, A = strlen
+        sta     arg1                    ; Save strlen
+        pla                             ; Recover 0-based offset
+        sta     E                       ; E = 0-based offset
+        clc
+        adc     D                       ; offset + len
+        bcs     le_be_range_err         ; Overflow > 255
+        cmp     arg1                    ; offset + len <= strlen?
+        beq     @unpack
+        bcs     le_be_range_err
+
+@unpack:
+        stz     FP0s                    ; Unsigned result
+        stz     FP0t
+        stz     FP0t+1
+        stz     FP0t+2
+        stz     FP0t+3
+        ldy     E                       ; Start at 0-based offset
+        pla                             ; Pull endian flag (0 = LE, 1 = BE)
+        bne     @be_loop_init
+        ldx     #0
+@le_loop:
+        lda     (S0),y
+        sta     FP0t,x
+        iny
+        inx
+        cpx     D
+        bne     @le_loop
+        jmp     int32_to_fp
+
+@be_loop_init:
+        ldx     D
+@be_loop:
+        dex
+        lda     (S0),y
+        sta     FP0t,x
+        iny
+        cpx     #0
+        bne     @be_loop
+        jmp     int32_to_fp
+
+@type_err:
+        jmp     raise_type_mismatch
+
+le_be_range_err:
+        jmp     raise_out_of_range
+
+require_width_1_to_4:
+        cmp     #1
+        bcc     le_be_range_err
+        cmp     #5
+        bcs     le_be_range_err
+        rts
+
+; ===========================================================================
+; LE$(val, len)
+; BE$(val, len)
+; Encodes 32-bit two's-complement val into len (1..4) bytes (low len bytes,
+; no width range check). PROLOG_POP_INT pops len into AX; val is on stack.
+; ===========================================================================
+fun_be_s:
+        ldy     #1                      ; Endian flag: 1 = big-endian
+        bra     le_be_s_common
+
+fun_le_s:
+        ldy     #0                      ; Endian flag: 0 = little-endian
+le_be_s_common:
+        phy                             ; Save endian flag
+        jsr     require_byte_ax         ; Verify len high byte is 0
+        jsr     require_width_1_to_4    ; Verify 1 <= len <= 4
+        pha                             ; Save len
+        jsr     pop_fp0                 ; Pop val into FP0 (verifies numeric)
+        jsr     fp0_to_twos_comp32      ; Convert FP0 to 32-bit two's complement in FP0t
+        pla                             ; Restore len
+        sta     D
+        jsr     string_alloc_for_copy   ; Allocate len-byte string, dst_ptr = data, Y = len
+        pla                             ; Pull endian flag (0 = LE, 1 = BE)
+        bne     @be_s_init
+@le_s_loop:
+        dey
+        lda     FP0t,y
+        sta     (dst_ptr),y
+        tya
+        bne     @le_s_loop
+        rts
+
+@be_s_init:
+        ldx     #0
+@be_s_loop:
+        dey
+        lda     FP0t,x
+        sta     (dst_ptr),y
+        inx
+        tya
+        bne     @be_s_loop
+        rts
+
+; Converts numeric FP0 to 32-bit two's-complement integer in FP0t[0..3].
+; Raises ERR_OUT_OF_RANGE if |FP0| >= 2^32.
+fp0_to_twos_comp32:
+        jsr     truncate_fp_to_int32
+        bmi     @in_range
+        cmp     #32
+        bcs     bitx_range_err
+@in_range:
+        bit     FP0s
+        bpl     @done
+        jmp     negate_significand
+@done:
+        rts
+bitx_range_err:
+        jmp     raise_out_of_range
+
+; ===========================================================================
+; BITX(val, mask [, signed])
+; Extracts and right-justifies the 32-bit bitfield defined by mask, optionally
+; sign-extending from the highest set bit of mask when signed = 1.
+; ===========================================================================
+fun_bitx:
+        jsr     evaluate_expression     ; Evaluate val
+        jsr     require_number
+        jsr     fp0_to_twos_comp32      ; 32-bit two's complement in FP0t
+        ldx     #0
+@push_val:
+        lda     FP0t,x
+        pha                             ; Push val[0..3] onto hardware stack
+        inx
+        cpx     #4
+        bne     @push_val
+
+        inc     line_pos                ; Skip comma
+        jsr     evaluate_expression     ; Evaluate mask
+        jsr     require_number
+        bit     FP0s                    ; Reject negative mask
+        bmi     bitx_range_err
+        jsr     truncate_fp_to_int32
+        bmi     @mask_ok
+        cmp     #32
+        bcs     bitx_range_err
+@mask_ok:
+        ldx     #0
+@push_mask:
+        lda     FP0t,x
+        pha                             ; Push mask[0..3] onto hardware stack
+        inx
+        cpx     #4
+        bne     @push_mask
+
+        jsr     peek_byte               ; Optional 3rd arg (signed)?
+        cmp     #TOK_COMMA
+        beq     @has_signed
+        lda     #0                      ; Default signed = 0
+        bra     @got_signed
+
+@has_signed:
+        jsr     eval_next_byte_arg      ; Skip comma, evaluate signed (0..1)
+        cmp     #2
+        bcs     bitx_range_err
+@got_signed:
+        sta     arg1                    ; Save signed flag (0 or 1)
+
+        ; Pull mask[3..0] into FP1t and val[3..0] into FP0t
+        ldx     #3
+@pull_mask:
+        pla
+        sta     FP1t,x
+        dex
+        bpl     @pull_mask
+        ldx     #3
+@pull_val:
+        pla
+        sta     FP0t,x
+        dex
+        bpl     @pull_val
+
+        ; Zero mask -> return 0
+        lda     FP1t
+        ora     FP1t+1
+        ora     FP1t+2
+        ora     FP1t+3
+        beq     @ret_zero
+
+        ; Apply mask: FP0t = val & mask
+        ldx     #3
+@and_loop:
+        lda     FP0t,x
+        and     FP1t,x
+        sta     FP0t,x
+        dex
+        bpl     @and_loop
+
+        ; Right-justify: shift FP1t and FP0t right while bit 0 of FP1t is 0
+@rjust:
+        lda     FP1t
+        lsr     a
+        bcs     @rjust_done
+        lsr     FP1t+3
+        ror     FP1t+2
+        ror     FP1t+1
+        ror     FP1t
+        lsr     FP0t+3
+        ror     FP0t+2
+        ror     FP0t+1
+        ror     FP0t
+        bra     @rjust
+
+@rjust_done:
+        stz     FP0s                    ; Default positive result
+        lda     arg1                    ; Sign-extend requested?
+        beq     @to_fp
+
+        ; Find highest non-zero byte of shifted mask FP1t[3..0]
+        ldx     #3
+@find_byte:
+        lda     FP1t,x
+        bne     @found_byte
+        dex
+        bpl     @find_byte
+
+@found_byte:
+        ; Find MSB bit mask (A = $80, $40, ..., $01) in FP1t,x
+        lda     #$80
+@find_msb:
+        bit     FP1t,x
+        bne     @found_msb
+        lsr     a
+        bra     @find_msb
+
+@found_msb:
+        ; Test sign bit in FP0t,x
+        bit     FP0t,x
+        beq     @to_fp                  ; Sign bit clear -> positive!
+
+        ; Negative: set bits above sign bit in byte X, $FF in bytes X+1..3
+        eor     #$FF                    ; Two's complement of single bit A = mask of bits [7..k]
+        inc     a
+        ora     FP0t,x
+        sta     FP0t,x
+        bra     @next_ext
+@ext_hi:
+        lda     #$FF
+        sta     FP0t,x
+@next_ext:
+        inx
+        cpx     #4
+        bcc     @ext_hi
+
+        jsr     negate_significand      ; Convert two's-complement negative to magnitude
+        mva     #$80, FP0s              ; Mark negative
+@to_fp:
+        jmp     int32_to_fp
+
+@ret_zero:
+        jmp     clear_fp0
 
 

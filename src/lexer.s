@@ -55,7 +55,7 @@ keywords:
         .repeat 6                       ; Pad $0A..$0F (non-printing terminals + spare)
 :       name_table_entry ""
         .endrep
-; $10..$1F: Operators ($10..$1D), unary ops ($1E..$1F)
+; $10..$1F: Binary operators ($10..$1F)
 :       name_table_entry "+"
 :       name_table_entry "-"
 :       name_table_entry "*"
@@ -70,9 +70,8 @@ keywords:
 :       name_table_entry ">="
 :       name_table_entry "AND"
 :       name_table_entry "OR"
-        .repeat 2                       ; Pad $1E..$1F (TOK_UNARY_MINUS, TOK_UNARY_NOT)
-:       name_table_entry ""
-        .endrep
+:       name_table_entry "<<"
+:       name_table_entry ">>"
 ; $20..$3F: Unpadded I/O channels and platform custom syntax keywords
 .ifdef enable_io_channels
 :       name_table_entry "#0"

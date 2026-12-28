@@ -9,7 +9,7 @@ Defines the VC83 BASIC single-byte token encoding, keyword-to-token mapping, uni
 ### Requirement: Unified single-byte token space layout
 The interpreter SHALL organize single-byte tokens across `$00`–`$FF` as follows:
 - `$00`–`$0F`: Delimiters (`$00`–`$09`), non-printing lexer terminal tags (`$0A`–`$0E` for `TOK_NON_TERMINAL`, `TOK_NUM`, `TOK_SYMBOL`, `TOK_NAME`, `TOK_STRING`), and reserved slot `$0F`.
-- `$10`–`$1F`: Binary operators (`$10`–`$1D`) and unary operator slots (`$1E`–`$1F`).
+- `$10`–`$1F`: Binary operators (`$10`–`$1D` for `+`, `-`, `*`, `/`, `^`, `&`, `=`, `<`, `>`, `<>`, `<=`, `>=`, `AND`, `OR`; `$1E`–`$1F` for `<<` and `>>`).
 - `$20`–`$3F`: Optional platform-specific non-dispatch tokens (I/O channels `#0`–`#7` and custom syntax keywords), with `$30`–`$3F` reserved.
 - `$40`–`$7F`: Core statements and core functions in a single contiguous dispatch range.
 - `$80`–`$FF`: Target extension statements and extension functions in a single contiguous dispatch range (up to 128 combined tokens).
@@ -25,6 +25,10 @@ The interpreter SHALL organize single-byte tokens across `$00`–`$FF` as follow
 #### Scenario: Targets without extensions incur no core-tail padding
 - **WHEN** a target defines no extension statements or functions (such as `apple2` or `apple1`)
 - **THEN** the build SHALL omit padding between the last core token and `$80`
+
+#### Scenario: Shift operators occupy $1E-$1F
+- **WHEN** `<<` or `>>` is tokenized
+- **THEN** the lexer SHALL emit `$1E` (`TOK_SHL`) or `$1F` (`TOK_SHR`) respectively
 
 ### Requirement: Single-break keyword-to-token mapping
 The lexer and `LIST` command SHALL map between `keywords` table indices and token values using an identity mapping for tokens below `$40` and a single constant offset break at `$40`.

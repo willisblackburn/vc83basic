@@ -23,16 +23,7 @@ evaluate_expression:
 after_operator:
         jsr     push_operator
 next_expression:
-        jsr     get_byte                        ; Get the next thing
-        cmp     #TOK_ADD                        ; Check for unary op cases
-        beq     next_expression                 ; Unary + does nothing
-        ldx     #PR_UNARY_OP | TOK_UNARY_MINUS
-        cmp     #TOK_SUB
-        beq     @unary_operator
-        ldx     #PR_UNARY_OP | TOK_UNARY_NOT
-        cmp     #TOK_NOT
-        beq     @unary_operator
-        jsr     @dispatch               ; JSR to dispatcher so we can just RTS from handlers
+        jsr     @primary                ; Evaluate primary expression (including unary ops)
         jsr     peek_byte               ; Check if an operator follows
         and     #$F0
         cmp     #TOK_ADD
@@ -43,10 +34,6 @@ next_expression:
         plzp    VAR_NAME_STATE, VAR_NAME_STATE_SIZE         ; Recover the decoded name
         lda     expr_type               ; Return expr_type in A and set flags (Z=1 for number, Z=0 for string)
         rts
-
-@unary_operator:
-        txa                             ; The operator is in X; move it to A
-        bne     after_operator          ; Unconditional
 
 @operator:
         jsr     get_byte                ; Return the operator in A
@@ -61,7 +48,14 @@ next_expression:
         ora     min_precedence          ; OR the precedence value, which process_operators left in min_precedence
         bne     after_operator          ; Unconditional because precedence is never 0
 
-@dispatch:
+@primary:
+        jsr     get_byte                ; Get the next thing
+        cmp     #TOK_ADD                ; Unary + does nothing
+        beq     @primary
+        cmp     #TOK_SUB                ; Unary -
+        beq     @unary_minus
+        cmp     #TOK_NOT                ; Unary NOT
+        beq     @unary_not
         ldy     #TYPE_NUMBER            ; Default expr_type to TYPE_NUMBER (0)
         sty     expr_type
         cmp     #TOK_LPAREN
@@ -76,6 +70,15 @@ next_expression:
         jsr     dispatch_function
         inc     line_pos                ; Skip ')'
         rts
+
+@unary_minus:
+        jsr     @primary                ; Evaluate operand
+        jsr     require_number
+        jmp     fneg
+
+@unary_not:
+        jsr     @primary                ; Evaluate operand
+        jmp     unary_op_not
 
 evaluate_paren:
         jsr     evaluate_expression     ; Evaluate the subexpression; it pushes its own open paren
@@ -135,10 +138,11 @@ operator_precedence_table:
         .byte   PR_ADD                  ; +, -
         .byte   PR_MUL                  ; *, /
         .byte   PR_POW                  ; ^, &
-        .byte   PR_RELATIONAL           ; =, <>
-        .byte   PR_RELATIONAL           ; <=, <
-        .byte   PR_RELATIONAL           ; >=, >
+        .byte   PR_RELATIONAL           ; =, <
+        .byte   PR_RELATIONAL           ; >, <>
+        .byte   PR_RELATIONAL           ; <=, >=
         .byte   PR_LOGICAL              ; AND, OR
+        .byte   PR_SHIFT                ; <<, >>
 
 ; Evaluate a number of arguments. The argument list will either end in a 0 (as in a series of arguments for a
 ; statement) or in a close paren (as in a DIM statement, array reference, or function call).
@@ -219,7 +223,7 @@ op_concat:
         sta     D
         clc
         adc     E                       ; Total length = D + E
-        bcs     @out_of_range
+        bcs     expr_out_of_range
         jsr     string_alloc_for_copy
         ldax    S0                      ; Copy S0 to dst_ptr
         ldy     D
@@ -233,7 +237,7 @@ op_concat:
         mva     #TYPE_STRING, expr_type
         rts
 
-@out_of_range:
+expr_out_of_range:
         jmp     raise_out_of_range
 
 op_eq:
@@ -277,6 +281,34 @@ unary_op_not:
         lda     FP0e
         beq     set_value_1             ; Zero -> 1
         bne     set_value_0             ; Non-zero -> 0
+
+op_shr:
+        jsr     fneg                    ; Right shift is left shift by -n
+op_shl:
+        jsr     require_number          ; Verify right operand is numeric
+        jsr     truncate_fp_to_int      ; Convert shift count to signed 16-bit int in AX
+        stax    DE                      ; Save shift count in DE
+        jsr     pop_fp0                 ; Pop left operand into FP0 (verifies numeric)
+        lda     FP0e                    ; Left operand is 0?
+        beq     @done                   ; 0 << n = 0
+        clc
+        adc     D                       ; Add low byte of signed shift count
+        sta     FP0e
+        lda     #0                      ; Compute high byte: 0 + E + carry
+        adc     E
+        bmi     @underflow              ; Negative high byte -> underflow
+        bne     expr_out_of_range       ; Positive high byte -> overflow (> 255)
+        lda     FP0e                    ; Exponent 0 is reserved for zero -> underflow
+        beq     @underflow
+        jmp     floor                   ; Floor fractional bits
+
+@underflow:
+        bit     FP0s                    ; Positive underflows to 0; negative to -1
+        bpl     set_value_0
+        jsr     load_one_fp0
+        jmp     fneg
+@done:
+        rts
 
 compare_num_values:
         jsr     load_fp1
@@ -386,10 +418,6 @@ op_add:
         ldx     #<(fadd-1)
         lda     #>(fadd-1)
         bne     call_binary_operator
-
-unary_op_minus:
-        jsr     require_number
-        jmp     fneg
 
 ; Push the value in FP0 onto the value stack.
 ; FP0 = the value to push
@@ -565,12 +593,12 @@ operator_vectors_l:
         .byte   <(op_ge-1)
         .byte   <(op_and-1)
         .byte   <(op_or-1)
-        .byte   <(unary_op_minus-1)
-        .byte   <(unary_op_not-1)
+        .byte   <(op_shl-1)
+        .byte   <(op_shr-1)
 
 operator_count = * - operator_vectors_l
 
-; We can only handle 16 operators (14 binary + 2 unary).
+; We can only handle 16 operators.
 .assert operator_count <= 16, error
 
 operator_vectors_h:
@@ -588,7 +616,7 @@ operator_vectors_h:
         .byte   >(op_ge-1)
         .byte   >(op_and-1)
         .byte   >(op_or-1)
-        .byte   >(unary_op_minus-1)
-        .byte   >(unary_op_not-1)
+        .byte   >(op_shl-1)
+        .byte   >(op_shr-1)
 
 .assert (* - operator_vectors_h) = operator_count, error

@@ -100,7 +100,7 @@ len_function ::= 'LEN(' arguments_1 _ ')'
 max_function ::= 'MAX(' arguments_2 _ ')'
 min_function ::= 'MIN(' arguments_2 _ ')'
 
-op ::= _ ('<=' | '>=' | '<>' | '<' | '>' | '=' | '+' | '-' | '*' | '/' | '^' | '&' | 'AND' | 'OR')
+op ::= _ ('<=' | '>=' | '<>' | '<<' | '>>' | '<' | '>' | '=' | '+' | '-' | '*' | '/' | '^' | '&' | 'AND' | 'OR')
 
 unary_op ::= _ ('-' | 'NOT')
 

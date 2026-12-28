@@ -439,7 +439,7 @@ pvm_rem:
 
 pvm_expression:
         CALL pvm_primary_expression
-        BRANCH_IF_RANGE TOK_ADD, 14, pvm_expression
+        BRANCH_IF_RANGE TOK_ADD, 16, pvm_expression
         RETURN
 
 pvm_primary_expression:
@@ -447,6 +447,7 @@ pvm_primary_expression:
         BRANCH_IF_RANGE TOK_ADD, 2, pvm_primary_expression  ; Unary + and -
         BRANCH_IF TOK_NOT, pvm_primary_expression   ; Unary NOT
         BRANCH_IF TOK_NAME, pvm_optional_array
+        BRANCH_IF TOK_ASC, pvm_fun_1_to_2           ; 1- or 2-arg function ($61: ASC)
         BRANCH_IF_RANGE TOK_LEN, 15, pvm_fun_1      ; 1-arg functions ($5E..$6C: LEN..RND)
         BRANCH_IF_RANGE TOK_LEFT_S, 3, pvm_fun_2    ; 2-arg functions ($6D..$6F: LEFT$, RIGHT$, USR)
         BRANCH_IF TOK_MID_S, pvm_fun_3              ; 3-arg function ($70: MID$)
@@ -458,6 +459,13 @@ pvm_primary_expression:
         BRANCH_IF TOK_NUM, @done
         MATCH TOK_STRING
 @done:
+        RETURN
+
+pvm_fun_1_to_2:
+        MATCH TOK_LPAREN
+        CALL pvm_expression
+        BRANCH_IF TOK_COMMA, pvm_subexpression
+        MATCH TOK_RPAREN
         RETURN
 
 pvm_fun_1:

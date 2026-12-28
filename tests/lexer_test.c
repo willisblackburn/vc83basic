@@ -99,6 +99,8 @@ void test_lexer_operators(void) {
 
     const char line_data_1[] = { TOK_ADD };
     const char line_data_2[] = { TOK_ADD, TOK_DIV };
+    const char line_data_3[] = { TOK_SHL };
+    const char line_data_4[] = { TOK_SHR };
 
     init_buffer("+", __LINE__);
     call_next_token(TOK_ADD, line_data_1, sizeof line_data_1, __LINE__);
@@ -111,6 +113,14 @@ void test_lexer_operators(void) {
     call_next_token(TOK_ADD, line_data_2, 1, __LINE__);
     call_next_token(TOK_DIV, line_data_2, sizeof line_data_2, __LINE__);
     call_next_token(TOK_EOL, line_data_2, sizeof line_data_2, __LINE__);
+
+    init_buffer("<<", __LINE__);
+    call_next_token(TOK_SHL, line_data_3, sizeof line_data_3, __LINE__);
+    call_next_token(TOK_EOL, line_data_3, sizeof line_data_3, __LINE__);
+
+    init_buffer(">>", __LINE__);
+    call_next_token(TOK_SHR, line_data_4, sizeof line_data_4, __LINE__);
+    call_next_token(TOK_EOL, line_data_4, sizeof line_data_4, __LINE__);
 }
 
 void test_lexer_symbols(void) {

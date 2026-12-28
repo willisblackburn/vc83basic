@@ -180,6 +180,11 @@ TOK_SPI_S       = $A7
 TOK_I2C_S       = $A8
 TOK_BUF_S       = $A9
 TOK_HEX_S       = $AA
+TOK_FUN_LE      = $AB
+TOK_FUN_BE      = $AC
+TOK_FUN_LE_S    = $AD
+TOK_FUN_BE_S    = $AE
+TOK_BITX        = $AF
 
 .macro extension_on_new
         mva     #'A', DEFAULT_DEVICE
@@ -236,6 +241,11 @@ TOK_HEX_S       = $AA
 :       name_table_entry "I2C$"
 :       name_table_entry "BUF$"
 :       name_table_entry "HEX$"
+:       name_table_entry "LE"
+:       name_table_entry "BE"
+:       name_table_entry "LE$"
+:       name_table_entry "BE$"
+:       name_table_entry "BITX"
 .endmacro
 
 .macro extension_vectors_l
@@ -282,6 +292,11 @@ TOK_HEX_S       = $AA
         .byte   <(fun_i2c_s-1)
         .byte   <(fun_buf_s-1)
         .byte   <(fun_hex_s-1)
+        .byte   <(fun_le-1)
+        .byte   <(fun_be-1)
+        .byte   <(fun_le_s-1)
+        .byte   <(fun_be_s-1)
+        .byte   <(fun_bitx-1)
 .endmacro
 
 .macro extension_vectors_h
@@ -328,6 +343,11 @@ TOK_HEX_S       = $AA
         .byte   >(fun_i2c_s-1)
         .byte   >(fun_buf_s-1)
         .byte   >(fun_hex_s-1)
+        .byte   >(fun_le-1)
+        .byte   >(fun_be-1)
+        .byte   >(fun_le_s-1)
+        .byte   >(fun_be_s-1)
+        .byte   >(fun_bitx-1)
 .endmacro
 
 .macro extension_flags
@@ -339,7 +359,7 @@ TOK_HEX_S       = $AA
         .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)          ; MOVE, SETCOLOR
         .byte   PROLOG_POP_STRING | (PROLOG_POP_INT << 4)       ; SOURCE, SYNC
         .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)          ; POKE20, POKEW20
-        .byte   PROLOG_POP_STRING | (PROLOG_POP_STRING << 4)    ; SPIWRITE, I2CWRITE
+        .byte   0                                               ; SPIWRITE, I2CWRITE
         .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)          ; PORTDIR, SPICLOSE
         .byte   PROLOG_POP_INT | (PROLOG_POP_STRING << 4)       ; I2CCLOSE, EXEC
         .byte   0                                               ; PORTWRITE, I2COPEN
@@ -352,7 +372,9 @@ TOK_HEX_S       = $AA
         .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)       ; SPACE$, PORT
         .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)          ; PORTADC, SPI$
         .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)          ; I2C$, BUF$
-        .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | (0 << 4)                                           ; HEX$ + padding
+        .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_FP) << 4)              ; HEX$, LE
+        .byte   (PROLOG_NONE | EPILOG_PUSH_FP) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)           ; BE, LE$
+        .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_FP) << 4)           ; BE$, BITX
 .endmacro
 
 .macro extension_pvm_statements
@@ -367,7 +389,9 @@ TOK_HEX_S       = $AA
         BRANCH_IF TOK_SETCOLOR, pvm_setcolor
         BRANCH_IF TOK_SOURCE, pvm_expression
         BRANCH_IF TOK_SYNC, pvm_expression
-        BRANCH_IF_RANGE TOK_POKE20, 5, pvm_arg_2
+        BRANCH_IF_RANGE TOK_POKE20, 2, pvm_arg_2
+        BRANCH_IF_RANGE TOK_SPIWRITE, 2, pvm_write_args
+        BRANCH_IF TOK_PORTDIR, pvm_arg_2
         BRANCH_IF_RANGE TOK_SPICLOSE, 3, pvm_expression
         BRANCH_IF_RANGE TOK_PORTWRITE, 2, pvm_i2copen
         BRANCH_IF TOK_SPIOPEN, pvm_spiopen
@@ -452,10 +476,35 @@ pvm_setcolor:
         MATCH   TOK_COMMA
         JUMP    pvm_expression
 
+pvm_write_args:
+        CALL    pvm_expression
+        MATCH   TOK_COMMA
+        JUMP    pvm_arg_list
+
 pvm_spi_fun:
         MATCH   TOK_LPAREN
         CALL    pvm_arg_2
+        BRANCH_IF TOK_COMMA, pvm_spi_fun_tail
+        JUMP    pvm_close_paren
+
+pvm_spi_fun_tail:
+        CALL    pvm_1_to_2_args
+        JUMP    pvm_close_paren
+
+pvm_i2c_fun:
+        MATCH   TOK_LPAREN
+        CALL    pvm_arg_2
         BRANCH_IF TOK_COMMA, pvm_subexpression
+        JUMP    pvm_close_paren
+
+pvm_le_be_fun:
+        MATCH   TOK_LPAREN
+        CALL    pvm_expression
+        BRANCH_IF TOK_COMMA, pvm_le_be_tail
+        JUMP    pvm_close_paren
+
+pvm_le_be_tail:
+        CALL    pvm_arg_2
         JUMP    pvm_close_paren
 
 pvm_buf_fun:
@@ -473,7 +522,11 @@ pvm_hex_fun:
         BRANCH_IF TOK_LOCATE, pvm_locate
         BRANCH_IF TOK_STRING_S, pvm_fun_2
         BRANCH_IF_RANGE TOK_PEEK20, 5, pvm_fun_1
-        BRANCH_IF_RANGE TOK_SPI_S, 2, pvm_spi_fun
+        BRANCH_IF TOK_SPI_S, pvm_spi_fun
+        BRANCH_IF TOK_I2C_S, pvm_i2c_fun
         BRANCH_IF TOK_BUF_S, pvm_buf_fun
         BRANCH_IF TOK_HEX_S, pvm_hex_fun
+        BRANCH_IF_RANGE TOK_FUN_LE, 2, pvm_le_be_fun
+        BRANCH_IF_RANGE TOK_FUN_LE_S, 2, pvm_fun_2
+        BRANCH_IF TOK_BITX, pvm_i2c_fun
 .endmacro
