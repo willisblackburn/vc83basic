@@ -1246,10 +1246,10 @@ io_type_mismatch:
 ; ===========================================================================
 ; SPI$(port, n)
 ; SPI$(port, tx$)
-; SPI$(port, out, n [, fill])
+; SPI$(port, out, n)
 ; SPI$(port, out, tx$)
-; Executes a full-duplex SPI exchange or dummy-byte read, optionally preceded
-; by a write phase (out = byte 0..255 or string) with CS held low.
+; Executes a full-duplex SPI exchange or zero-filled dummy-byte read, optionally
+; preceded by a write phase (out = byte 0..255 or string) with CS held low.
 ; ===========================================================================
 set_io_buffer_s0:
         sta     io_len                  ; Set low byte of transfer length
@@ -1280,14 +1280,14 @@ fun_spi_s:
         inc     line_pos                ; Skip comma
         jsr     evaluate_expression     ; Evaluate 2nd arg (tx$, n, or out)
         jsr     peek_byte
-        cmp     #TOK_COMMA              ; 3 or 4 arguments?
-        beq     @three_or_four
+        cmp     #TOK_COMMA              ; 3 arguments?
+        beq     @three_args
 
         ; 2 arguments: SPI$(port, tx$) or SPI$(port, n)
         lda     expr_type
         bne     @two_string
         jsr     require_byte_fp0        ; 2nd arg is numeric n (0..255)
-        ldy     #0                      ; Default fill = $00
+        ldy     #0                      ; Fill = $00
         jsr     alloc_filled_string     ; Allocate n zero bytes at string_ptr
         bra     @exchange
 
@@ -1295,8 +1295,8 @@ fun_spi_s:
         jsr     alloc_copy_s0           ; Allocate copy of tx$ at string_ptr
         bra     @exchange
 
-@three_or_four:
-        ; 3 or 4 arguments: arg 2 is out (byte or string)
+@three_args:
+        ; 3 arguments: arg 2 is out (byte or string)
         lda     expr_type
         bne     @out_is_string
         jsr     require_byte_fp0        ; Validate out byte (0..255)
@@ -1314,28 +1314,13 @@ fun_spi_s:
         lda     expr_type
         bne     @arg3_string
 
-        ; 3rd arg is numeric n (0..255), optional 4th arg is fill (0..255)
+        ; 3rd arg is numeric n (0..255)
         jsr     require_byte_fp0
-        pha                             ; Save n
-        jsr     peek_byte
-        cmp     #TOK_COMMA              ; 4th arg (fill) present?
-        beq     @has_fill
-        lda     #0                      ; Default fill = $00
-        bra     @alloc_fill
-
-@has_fill:
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate fill (0..255)
-@alloc_fill:
-        tay                             ; Fill byte in Y
-        pla                             ; Restore n into A
-        jsr     alloc_filled_string     ; Allocate n bytes filled with fill
+        ldy     #0                      ; Fill = $00
+        jsr     alloc_filled_string     ; Allocate n zero bytes at string_ptr
         bra     @write_out
 
 @arg3_string:
-        ; 3rd arg is string tx$; 4th arg is invalid
-        jsr     peek_byte
-        cmp     #TOK_COMMA
-        beq     @type_err
         jsr     alloc_copy_s0           ; Allocate copy of tx$ at string_ptr
 
 @write_out:
@@ -1362,9 +1347,6 @@ fun_spi_s:
         stz     arg1                    ; Full-duplex exchange, release CS
         pla                             ; Restore port
         jmp     call_spixfer
-
-@type_err:
-        jmp     raise_type_mismatch
 
 
 ; ===========================================================================

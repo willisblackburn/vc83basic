@@ -484,16 +484,6 @@ pvm_write_args:
 pvm_spi_fun:
         MATCH   TOK_LPAREN
         CALL    pvm_arg_2
-        BRANCH_IF TOK_COMMA, pvm_spi_fun_tail
-        JUMP    pvm_close_paren
-
-pvm_spi_fun_tail:
-        CALL    pvm_1_to_2_args
-        JUMP    pvm_close_paren
-
-pvm_i2c_fun:
-        MATCH   TOK_LPAREN
-        CALL    pvm_arg_2
         BRANCH_IF TOK_COMMA, pvm_subexpression
         JUMP    pvm_close_paren
 
@@ -522,11 +512,10 @@ pvm_hex_fun:
         BRANCH_IF TOK_LOCATE, pvm_locate
         BRANCH_IF TOK_STRING_S, pvm_fun_2
         BRANCH_IF_RANGE TOK_PEEK20, 5, pvm_fun_1
-        BRANCH_IF TOK_SPI_S, pvm_spi_fun
-        BRANCH_IF TOK_I2C_S, pvm_i2c_fun
+        BRANCH_IF_RANGE TOK_SPI_S, 2, pvm_spi_fun
         BRANCH_IF TOK_BUF_S, pvm_buf_fun
         BRANCH_IF TOK_HEX_S, pvm_hex_fun
         BRANCH_IF_RANGE TOK_FUN_LE, 2, pvm_le_be_fun
         BRANCH_IF_RANGE TOK_FUN_LE_S, 2, pvm_fun_2
-        BRANCH_IF TOK_BITX, pvm_i2c_fun
+        BRANCH_IF TOK_BITX, pvm_spi_fun
 .endmacro

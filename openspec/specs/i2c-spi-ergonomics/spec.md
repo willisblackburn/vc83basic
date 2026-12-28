@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Improves the ergonomics and cross-bus parity of VC83 BASIC's `I2C$`, `SPI$`, `I2CWRITE`, and `SPIWRITE` commands by accepting single-byte or string write payloads, SPI dummy-byte read counts with optional fill bytes, and varargs mixed byte/string writes.
+Improves the ergonomics and cross-bus parity of VC83 BASIC's `I2C$`, `SPI$`, `I2CWRITE`, and `SPIWRITE` commands by accepting single-byte or string write payloads, SPI dummy-byte read counts, and varargs mixed byte/string writes.
 
 ## Requirements
 
@@ -22,33 +22,29 @@ In the 3-argument form `I2C$(port, out, n)`, `out` SHALL accept either a string 
 - **THEN** the interpreter SHALL raise `ERR_OUT_OF_RANGE`
 
 ### Requirement: Dummy-byte reads in `SPI$`
-The `SPI$` function SHALL accept a numeric read count `n` (`0`–`255`) in place of a TX string (`SPI$(port, n)` or `SPI$(port, out, n [, fill])`), clocking `n` dummy bytes of value `fill` (`0`–`255`, default `0`) and returning the `n` received bytes. Existing full-duplex `SPI$(port, tx$)` behavior SHALL be preserved.
+The `SPI$` function SHALL accept a numeric read count `n` (`0`–`255`) in place of a TX string (`SPI$(port, n)` or `SPI$(port, out, n)`), clocking `n` zero (`$00`) dummy bytes and returning the `n` received bytes. Existing full-duplex `SPI$(port, tx$)` behavior SHALL be preserved (including custom fill bytes via `STRING$(n, c)`).
 
 #### Scenario: Clock dummy bytes without a write phase
 - **WHEN** `SPI$(1, 4)` is evaluated
 - **THEN** the interpreter SHALL exchange 4 `$00` bytes and return the 4 received bytes
-- **AND** when `SPI$(1, "", 4, $FF)` is evaluated
-- **THEN** the interpreter SHALL exchange 4 `$FF` bytes without a write phase and return the 4 received bytes
 
 #### Scenario: Write single command byte then read dummy bytes
 - **WHEN** `SPI$(1, $8F, 6)` is evaluated
 - **THEN** the interpreter SHALL write `$8F` with CS held low, then exchange 6 `$00` bytes and release CS, returning the 6 received bytes
-- **AND** when `SPI$(1, $8F, 6, $FF)` is evaluated
-- **THEN** the interpreter SHALL write `$8F` with CS held low, then exchange 6 `$FF` bytes and release CS, returning the 6 received bytes
 
 ### Requirement: Single-byte or string write phase in `SPI$`
-In 3- and 4-argument `SPI$` calls (`SPI$(port, out, n [, fill])` and `SPI$(port, out, tx$)`), `out` SHALL accept either a numeric byte (`0`–`255`) or a string, transmitting `out` with CS held low and RX discarded (or skipping the write phase when `out` is `""`) before the exchange phase.
+In 3-argument `SPI$` calls (`SPI$(port, out, n)` and `SPI$(port, out, tx$)`), `out` SHALL accept either a numeric byte (`0`–`255`) or a string, transmitting `out` with CS held low and RX discarded (or skipping the write phase when `out` is `""`) before the exchange phase.
 
 #### Scenario: Write single command byte then full-duplex exchange
 - **WHEN** `SPI$(1, $02, TX$)` is evaluated
 - **THEN** the interpreter SHALL write `$02` with CS held low, then perform a full-duplex exchange of `TX$` and release CS
 
-#### Scenario: Invalid 4th argument with string exchange raises error
-- **WHEN** `SPI$(1, $8F, "AB", $FF)` is evaluated
-- **THEN** the interpreter SHALL raise `ERR_TYPE_MISMATCH`
+#### Scenario: Four-argument call is a syntax error
+- **WHEN** `SPI$(1, $8F, 4, $FF)` is parsed
+- **THEN** the parser SHALL raise `ERR_SYNTAX_ERROR`
 
-#### Scenario: Out-of-range length, fill, or command byte raises out of range
-- **WHEN** `SPI$(1, 256)`, `SPI$(1, $8F, 4, 256)`, or `SPI$(1, 300, 4)` is evaluated
+#### Scenario: Out-of-range length or command byte raises out of range
+- **WHEN** `SPI$(1, 256)` or `SPI$(1, 300, 4)` is evaluated
 - **THEN** the interpreter SHALL raise `ERR_OUT_OF_RANGE`
 
 ### Requirement: Varargs mixed byte and string payloads in `I2CWRITE` and `SPIWRITE`
