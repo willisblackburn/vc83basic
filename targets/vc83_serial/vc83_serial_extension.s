@@ -411,7 +411,7 @@ exec_grmode:
         lda     #6
         jsr     API_CLOSE
 
-        ; Disable layers 0 and 1, set background to Palette 2 Color 0, disable all 32 sprites
+        ; Disable layers 0 and 1, set background to Palette 2 Color 0, disable all 64 sprites
         mva     #$B0, BANK_SELECT_D
         stz     $D00C                   ; Layer 0 mode = 0 (disabled)
         stz     $D02C                   ; Layer 1 mode = 0 (disabled)
@@ -420,7 +420,8 @@ exec_grmode:
         ldx     #0
         clc
 @clear_sprites:
-        stz     $D106,x                 ; Disable sprite flags/stretch
+        stz     $D106,x                 ; Disable sprites 0-31 flags/stretch
+        stz     $D206,x                 ; Disable sprites 32-63 flags/stretch
         txa
         adc     #8
         tax
@@ -543,7 +544,7 @@ exec_grmode:
 @hide_l2:
         mva     #$B0, BANK_SELECT_D     ; Select VCGA register bank
         stz     $D04C                   ; Layer 2 mode = 0 (hidden)
-        stz     $D1FE                   ; Disable Sprite 31 cursor
+        stz     $D106                   ; Disable Sprite 0 cursor
         rts
 
 @open_console_or_host:
