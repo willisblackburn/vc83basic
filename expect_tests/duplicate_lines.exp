@@ -1,0 +1,328 @@
+# SPDX-FileCopyrightText: 2022-2026 Willis Blackburn
+#
+# SPDX-License-Identifier: MIT
+
+source [file join [file dirname [info script]] common.expinc]
+spawn_basic
+
+exec rm -f /tmp/vc83_dup_test.bas /tmp/vc83_dup_goto0.bas /tmp/vc83_dup_for.bas /tmp/vc83_dup_stop.bas /tmp/vc83_dup_err.bas
+
+proc rewrite_line_numbers { path mapping } {
+    set f [open $path rb]
+    set data [read $f]
+    close $f
+    set pos 4
+    set out [string range $data 0 3]
+    while {$pos < [string length $data]} {
+        binary scan [string index $data $pos] cu len
+        if {$len == 0} {
+            append out [string range $data $pos end]
+            break
+        }
+        binary scan [string range $data [expr {$pos + 1}] [expr {$pos + 2}]] su num
+        if {[dict exists $mapping $num]} {
+            set num [dict get $mapping $num]
+        }
+        append out [binary format cu $len]
+        append out [binary format s $num]
+        append out [string range $data [expr {$pos + 3}] [expr {$pos + $len - 1}]]
+        incr pos $len
+    }
+    set f [open $path wb]
+    puts -nonewline $f $out
+    close $f
+}
+
+# Build program with unique placeholder line numbers, save, and patch into duplicate groups
+
+test {
+0 IF F=0 THEN F=1:GOTO 40
+1 PRINT "Z0"
+2 PRINT "Z1"
+3 RETURN
+10 S=S+1
+11 S=S+2
+12 RETURN
+20 G=G+1
+21 PRINT "G=";G
+22 GOTO 60
+30 DATA 11
+31 DATA 22
+40 GOSUB 0
+50 GOSUB 10:PRINT "S=";S
+55 IF S=3 THEN 20
+60 ON 1 GOTO 70
+70 PRINT "ON1"
+71 PRINT "ON2"
+72 RESTORE 30
+80 READ P,Q:PRINT P;"-";Q
+90 END
+SAVE "/tmp/vc83_dup_test.bas"
+} {
+READY
+}
+
+rewrite_line_numbers /tmp/vc83_dup_test.bas {
+    1 0 2 0 3 0
+    11 10 12 10
+    21 20 22 20
+    31 30
+    71 70 72 70
+}
+
+test {
+NEW
+} {
+READY
+}
+
+test {
+LOAD "/tmp/vc83_dup_test.bas"
+} {
+READY
+}
+
+# LIST suppresses repeated line numbers (including line 0)
+
+test {
+LIST
+} {
+0 IF F=0 THEN F=1:GOTO 40
+PRINT "Z0"
+PRINT "Z1"
+RETURN
+10 S=S+1
+S=S+2
+RETURN
+20 G=G+1
+PRINT "G=";G
+GOTO 60
+30 DATA 11
+DATA 22
+40 GOSUB 0
+50 GOSUB 10:PRINT "S=";S
+55 IF S=3 THEN 20
+60 ON 1 GOTO 70
+70 PRINT "ON1"
+PRINT "ON2"
+RESTORE 30
+80 READ P,Q:PRINT P;"-";Q
+90 END
+
+READY
+}
+
+# Ranged LIST across and within duplicate groups
+
+test {
+LIST 10,20
+} {
+10 S=S+1
+S=S+2
+RETURN
+20 G=G+1
+PRINT "G=";G
+GOTO 60
+
+READY
+}
+
+test {
+LIST 10,10
+} {
+10 S=S+1
+S=S+2
+RETURN
+
+READY
+}
+
+test {
+LIST 0,0
+} {
+0 IF F=0 THEN F=1:GOTO 40
+PRINT "Z0"
+PRINT "Z1"
+RETURN
+
+READY
+}
+
+# GOSUB, IF...THEN, ON...GOTO, RESTORE target first line of group and run through continuation lines
+
+test {
+RUN
+} {
+Z0
+Z1
+S=3
+G=1
+ON1
+ON2
+11-22
+
+READY
+}
+
+# REPL replacement and bare-number deletion remove all lines in the duplicate group
+
+test {
+10 PRINT "REPL10"
+LIST 10,10
+} {
+10 PRINT "REPL10"
+
+READY
+}
+
+test {
+0
+LIST 0,10
+} {
+10 PRINT "REPL10"
+
+READY
+}
+
+# GOTO / IF...THEN targeting line 0 group
+
+test {
+NEW
+} {
+READY
+}
+
+test {
+0 A=A+1
+1 PRINT "A=";A
+2 IF A<2 THEN 0
+10 END
+SAVE "/tmp/vc83_dup_goto0.bas"
+} {
+READY
+}
+
+rewrite_line_numbers /tmp/vc83_dup_goto0.bas { 1 0 2 0 }
+
+test {
+NEW
+LOAD "/tmp/vc83_dup_goto0.bas"
+RUN
+} {
+A=1
+A=2
+
+READY
+}
+
+test {
+0
+LIST
+} {
+10 END
+
+READY
+}
+
+# FOR/NEXT spanning consecutive duplicate-numbered lines
+
+test {
+NEW
+} {
+READY
+}
+
+test {
+10 FOR I=1 TO 3
+11 PRINT "F=";I
+12 NEXT I
+20 END
+SAVE "/tmp/vc83_dup_for.bas"
+} {
+READY
+}
+
+rewrite_line_numbers /tmp/vc83_dup_for.bas { 11 10 12 10 }
+
+test {
+NEW
+LOAD "/tmp/vc83_dup_for.bas"
+RUN
+} {
+F=1
+F=2
+F=3
+
+READY
+}
+
+# STOP/CONT across duplicate-numbered lines
+
+test {
+NEW
+} {
+READY
+}
+
+test {
+10 PRINT "B1"
+11 STOP
+12 PRINT "B2"
+20 PRINT "B3"
+30 END
+SAVE "/tmp/vc83_dup_stop.bas"
+} {
+READY
+}
+
+rewrite_line_numbers /tmp/vc83_dup_stop.bas { 11 10 12 10 }
+
+test {
+NEW
+LOAD "/tmp/vc83_dup_stop.bas"
+RUN
+} {
+B1
+
+STOPPED AT 10
+}
+
+test {
+CONT
+} {
+B2
+B3
+
+READY
+}
+
+# Runtime error raised inside a continuation line of a duplicate-numbered group
+
+test {
+NEW
+} {
+READY
+}
+
+test {
+10 PRINT "OK"
+11 PRINT 1/0
+20 END
+SAVE "/tmp/vc83_dup_err.bas"
+} {
+READY
+}
+
+rewrite_line_numbers /tmp/vc83_dup_err.bas { 11 10 }
+
+test {
+NEW
+LOAD "/tmp/vc83_dup_err.bas"
+RUN
+} {
+OK
+
+ERR: DIV/0 AT 10
+}
+
+exec rm -f /tmp/vc83_dup_test.bas /tmp/vc83_dup_goto0.bas /tmp/vc83_dup_for.bas /tmp/vc83_dup_stop.bas /tmp/vc83_dup_err.bas

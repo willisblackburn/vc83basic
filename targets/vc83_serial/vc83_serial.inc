@@ -81,6 +81,17 @@ XIO_DRAWTO      = $23
 XIO_FILLTO      = $24
 XIO_LOCATE      = $25
 
+XIO_CONSOLE_CURSOR       = $22
+XIO_CONSOLE_INSERT_CHAR  = $23
+XIO_CONSOLE_DELETE_CHAR  = $24
+XIO_CONSOLE_READ_LINE    = $25
+XIO_CONSOLE_REPLACE_LINE = $26
+XIO_CONSOLE_INSERT_ROW   = $27
+XIO_CONSOLE_DELETE_ROW   = $28
+
+IOCB0_DEVICE    = $0200
+IOCB0_LAYER     = $0215
+
 ; I/O Port Capability and Register Offsets (Window D mapped to $E0)
 CAP_SPI             = $01
 CAP_I2C             = $02
@@ -131,6 +142,8 @@ arg3            := $22
 arg4            := $23
 arg5            := $26
 break_flag      := $27
+con_line        := $28
+con_cur_pos     := $29
 path_ptr        := $31
 path_len        := $33
 io_ptr          := $34
@@ -185,9 +198,14 @@ TOK_FUN_BE      = $AC
 TOK_FUN_LE_S    = $AD
 TOK_FUN_BE_S    = $AE
 TOK_BITX        = $AF
+TOK_ED          = $B0
 
 .macro extension_on_new
         mva     #'A', DEFAULT_DEVICE
+.endmacro
+
+.macro extension_before_immediate
+        jsr     console_move_bottom
 .endmacro
 
 .macro extension_check_break
@@ -246,6 +264,7 @@ TOK_BITX        = $AF
 :       name_table_entry "LE$"
 :       name_table_entry "BE$"
 :       name_table_entry "BITX"
+:       name_table_entry "ED"
 .endmacro
 
 .macro extension_vectors_l
@@ -297,6 +316,7 @@ TOK_BITX        = $AF
         .byte   <(fun_le_s-1)
         .byte   <(fun_be_s-1)
         .byte   <(fun_bitx-1)
+        .byte   <(exec_ed-1)
 .endmacro
 
 .macro extension_vectors_h
@@ -348,6 +368,7 @@ TOK_BITX        = $AF
         .byte   >(fun_le_s-1)
         .byte   >(fun_be_s-1)
         .byte   >(fun_bitx-1)
+        .byte   >(exec_ed-1)
 .endmacro
 
 .macro extension_flags
@@ -375,6 +396,7 @@ TOK_BITX        = $AF
         .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_FP) << 4)              ; HEX$, LE
         .byte   (PROLOG_NONE | EPILOG_PUSH_FP) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)           ; BE, LE$
         .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_FP) << 4)           ; BE$, BITX
+        .byte   PROLOG_NONE | (0 << 4)                                                                  ; ED + padding
 .endmacro
 
 .macro extension_pvm_statements
@@ -401,10 +423,12 @@ TOK_BITX        = $AF
         BRANCH_IF TOK_PROGRAM, pvm_plot
         BRANCH_IF TOK_CONTROL, pvm_control
         BRANCH_IF_RANGE TOK_MOUNT, 2, pvm_expression
+        BRANCH_IF TOK_ED, pvm_ed
 .endmacro
 
 .macro extension_pvm_code
 pvm_dir:
+pvm_ed:
         GUARD   TOK_COLON
         GUARD   TOK_EOL
         JUMP    pvm_expression

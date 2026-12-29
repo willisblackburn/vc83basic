@@ -25,6 +25,15 @@ on_raise:
         plsta   C
         ldy     #1                      ; The error byte follows the JSR instruction
         lda     (BC),y
+        ldx     parse_catch_sp          ; Caught by try_parse_line?
+        beq     @uncaught
+        txs                             ; Restore caller stack frame
+        ldx     #0
+        stx     parse_catch_sp
+        sec
+        rts
+
+@uncaught:
         ldx     #$FF                    ; Reset the stack pointer
         txs
         tax                             ; Update flags for new program state since STA won't do it
@@ -113,6 +122,7 @@ immediate_mode:
         tax
         lda     #0                      ; Set next_line_offset of subsequent line to 0 to signal end of execution
         sta     line_buffer,x
+        invoke_if_defined extension_before_immediate
 
 raise_ps_running:
         raise   PS_RUNNING

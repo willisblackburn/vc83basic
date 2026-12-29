@@ -119,6 +119,7 @@ KEYWORD_CORE_OFFSET = keyword_counter
 :       name_table_entry "PUT"
 :       name_table_entry "SAVE"
 :       name_table_entry "LOAD"
+:       name_table_entry "ERR"
 :       name_table_entry "LEN"
 :       name_table_entry "STR$"
 :       name_table_entry "CHR$"

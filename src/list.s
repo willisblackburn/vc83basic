@@ -21,6 +21,8 @@ exec_list:
         lda     #$FF
         sta     line_number             ; Set line number to max in case user did not provide arguments
         sta     line_number+1
+        sta     prev_line_number        ; Initialize previous line number to $FFFF
+        sta     prev_line_number+1
         jsr     peek_byte               ; Look to see if there are arguments
         beq     @next_line              ; Nothing after LIST, just go
         jsr     get_line_number         ; Go get start line number
@@ -38,7 +40,22 @@ exec_list:
 
 @print:
         mvaa    next_line_ptr, line_ptr
+        ldy     #Line::number+1         ; Load line number into AX to compare with prev_line_number
+        lda     (line_ptr),y
+        tax
+        dey
+        lda     (line_ptr),y
+        cmp     prev_line_number
+        bne     @with_num
+        cpx     prev_line_number+1
+        bne     @with_num
+        jsr     list_line_no_num        ; Consecutive line sharing number: list statements only
+        jmp     @listed
+
+@with_num:
+        stax    prev_line_number        ; Record new line number
         jsr     list_line
+@listed:
         beq     @done                   ; If it was zero bytes then no more lines
         jsr     print_buffer
         jsr     newline
@@ -51,16 +68,29 @@ exec_list:
         rts
 
 ; Outputs a line with a line number and all statements separated by ':'.
+; Alternate entry list_line_no_num omits the line number prefix.
 ; line_ptr = the line to write
+; Returns Z=1 (A=0) if line_ptr points to the null sentinel line, else Z=0.
 
 .assert Line::next_line_offset = 0, error
+
+list_line_no_num:
+        ldy     #Line::next_line_offset ; Load next_line_offset
+        lda     (line_ptr),y
+        beq     list_null_line          ; If it's the null statement then we're at the end of the program
+        lda     #0                      ; Clear buffer[0] so add_whitespace never sees stale data
+        sta     buffer
+        mva     #1, buffer_pos          ; Start writing at buffer[1] (length byte is buffer[0])
+        bne     list_line_statements    ; Unconditional: A is 1 (Z=0)
 
 list_line:
         ldy     #Line::next_line_offset ; Load next_line_offset
         lda     (line_ptr),y
-        beq     @null_line              ; If it's the null statement then we're at the end of the program
+        beq     list_null_line          ; If it's the null statement then we're at the end of the program
         jsr     line_number_to_fp
         jsr     fp_to_string
+
+list_line_statements:
         mva     #.sizeof(Line), line_pos
 
 @next:
@@ -77,7 +107,7 @@ list_line:
         ldx     buffer_pos
         jmp     finalize_buffer_string
 
-@null_line:
+list_null_line:
         sta     buffer                  ; Store 0 length
         rts
 
@@ -122,6 +152,8 @@ list_statement:
         cmp     #TOK_DATA
         beq     @rem_data_loop
         cmp     #TOK_REM
+        beq     @rem_data_loop
+        cmp     #TOK_ERR
         bne     @next_token
 
 @rem_data_loop:

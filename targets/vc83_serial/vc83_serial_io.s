@@ -29,6 +29,26 @@ is_channel_0_other:
         rts
 
 ; ===========================================================================
+; ensure_console_visible
+;
+; Checks if channel 0 is open to T: (carry clear) or another device (carry
+; set). When open to T:, enables VCGA Layer 2 in tilemap mode if hidden.
+; Preserves carry flag of is_channel_0_other on return.
+; ===========================================================================
+ensure_console_visible:
+        jsr     is_channel_0_other      ; Check if channel 0 is open to other device
+        bcs     @done                   ; Leave alone if open to other device (e.g., U:)
+        mva     #$B0, BANK_SELECT_D     ; Select VCGA register bank
+        lda     $D04C                   ; VCGA_L2_MODE
+        bne     @already_visible        ; Skip enabling if layer 2 is already active
+        mva     #3, $D04C               ; Tilemap mode for layer 2
+@already_visible:
+        mva     #$E0, BANK_SELECT_D     ; Restore standard bank
+        clc
+@done:
+        rts
+
+; ===========================================================================
 ; enable_console
 ;
 ; Called by main interpreter (on_raise) when transitioning to PS_READY or error.
@@ -62,23 +82,34 @@ enable_console:
         rts
 
 @check_c:
-        ; 2. Channel 0 is open; check if it's T:
-        jsr     is_channel_0_other      ; Check if channel 0 is open to other device
+        ; 2. Channel 0 is open; check if it's T: and ensure Layer 2 is visible
+        jsr     ensure_console_visible
         bcs     @done                   ; Leave alone if open to other device (e.g., U:)
-
-        ; Channel 0 is open to T:; make sure Layer 2 is visible if hidden
-        lda     #$B0                    ; Select VCGA register bank
-        sta     BANK_SELECT_D
-        lda     $D04C                   ; VCGA_L2_MODE
-        bne     @already_visible        ; Skip enabling if layer 2 is already active
-        lda     #3                      ; Tilemap mode for layer 2
-        sta     $D04C
-@already_visible:
-        lda     #$E0                    ; Restore standard bank
-        sta     BANK_SELECT_D
+        jsr     console_move_bottom     ; Move cursor to bottom_line before READY/ERR
 
 @done:
         clc                             ; Carry clear to display prompt
+        rts
+
+; ===========================================================================
+; console_move_bottom
+;
+; Moves T: cursor to bottom_line (XIO_MOVE arg4=$FF) when channel 0 is open
+; to T: and the active BASIC channel is 0.
+; ===========================================================================
+console_move_bottom:
+        lda     channel                 ; Check active channel (bits 2:0)
+        and     #$07
+        bne     @done                   ; Explicit non-zero channel: leave cursor alone
+        lda     IOCB0_DEVICE            ; Is channel 0 open?
+        bpl     @done                   ; Bit 7 clear: closed
+        jsr     is_channel_0_other      ; Is channel 0 open to non-T: device?
+        bcs     @done                   ; Yes: leave alone
+        mva     #XIO_MOVE, arg1
+        mva     #$FF, arg4              ; $FF = bottom_line
+        lda     #0                      ; Channel 0
+        jsr     API_XIO
+@done:
         rts
 
 ; Reset handler. Closes all open channels (1..7), installs the keyboard
@@ -119,6 +150,7 @@ warm_start:
         mva     #PRIMARY_STACK_SIZE, stack_pos ; Reset primary stack
         sta     reset_stack_pos
         stz     resume_line_ptr+1       ; Disable CONT
+        stz     parse_catch_sp          ; Clear try_parse_line catch frame
         jsr     on_reset                ; Re-initialize channels and IRQ
         jmp     raise_ps_ready          ; Return to READY prompt
 
@@ -239,18 +271,7 @@ readline:
 
 @read_console_0:
         ; Reading from console channel 0. If open to T:, ensure Layer 2 visible
-        jsr     is_channel_0_other      ; Check if channel 0 is open to other device
-        bcs     @do_read_0
-        lda     #$B0                    ; Select VCGA register bank
-        sta     BANK_SELECT_D
-        lda     $D04C                   ; VCGA_L2_MODE
-        bne     @already_visible        ; Skip enabling if layer 2 is already active
-        lda     #3                      ; Tilemap mode for layer 2
-        sta     $D04C
-@already_visible:
-        lda     #$E0                    ; Restore standard bank
-        sta     BANK_SELECT_D
-
+        jsr     ensure_console_visible
 @do_read_0:
         lda     #0
         bra     @do_read

@@ -29,8 +29,7 @@ exec_goto:
 ; ON...GOTO/GOSUB statement:
 
 exec_on_goto_gosub:
-        jsr     evaluate_expression     ; Evaluate the "ON" expression
-        bne     @type_mismatch
+        jsr     evaluate_numeric_expression ; Evaluate the "ON" expression
         jsr     get_byte                ; Next byte tells us if it's GOTO or GOSUB
         cmp     #TOK_GOTO               ; If Z flag then we're GOTO, else GOSUB
         php                             ; Remember what we learned
@@ -51,9 +50,6 @@ exec_on_goto_gosub:
         bne     @next_byte
         sty     line_pos                ; Update line_pos with the position after the next ','
         beq     @loop                   ; Unconditional because BNE
-
-@type_mismatch:
-        jmp     raise_type_mismatch
 
 @found:
         plp                             ; Recover the flags from the GOSUB check
@@ -93,8 +89,7 @@ exec_for:
         ora     arity
         bne     raise_invalid_variable
         inc     line_pos                ; Skip terminator following name
-        jsr     evaluate_expression     ; Start value
-        bne     @type_mismatch          ; Must be a number
+        jsr     evaluate_numeric_expression ; Start value
         inc     line_pos                ; Skip terminator
         jsr     find_or_add_variable    ; name_ptr now points to variable data
         jsr     assign_variable         ; Assign start value to variable
@@ -106,28 +101,18 @@ exec_for:
         lda     name_ptr+1
         sbc     #0
         sta     stack+Control::variable_name_ptr+1,x
-        jsr     evaluate_expression     ; End value (now in FP0)
-        bne     @type_mismatch
-        lda     stack_pos               ; Stack pointer
-        adc     #Control::end_value     ; Add the offset of the end value; carry is clear
-        ldy     #>stack                 ; Stack page
+        jsr     evaluate_numeric_expression ; End value (now in FP0), leaves C=0
+        jsr     get_control_end_ptr     ; Point AY to Control::end_value on stack
         jsr     store_fp0               ; Store FP0 there
         jsr     load_one_fp0            ; Default step value is 1
         jsr     peek_byte               ; Check for STEP
         beq     @store_step
         inc     line_pos
-        jsr     evaluate_expression     ; Step value (now in FP0)
-        bne     @type_mismatch
+        jsr     evaluate_numeric_expression ; Step value (now in FP0)
 @store_step:
-        lda     stack_pos               ; Stack pointer again
-        clc
-        adc     #Control::step_value    ; Add the offset of the step value
-        ldy     #>stack
+        jsr     get_control_step_ptr    ; Point AY to Control::step_value on stack
         jmp     store_fp0               ; Store the step value
 
-@type_mismatch:
-        jmp     raise_type_mismatch
-        
 raise_invalid_variable:
         raise   ERR_INVALID_VARIABLE
 
@@ -152,17 +137,11 @@ exec_next:
         jsr     rebase_name_ptr         ; Advance name_ptr past name to variable data
         lday    name_ptr                ; Load variable value directly into FP0
         jsr     load_fp0
-        lda     stack_pos               ; Get stack position
-        clc
-        adc     #Control::step_value    ; Add offset of step value
-        ldy     #>stack                 ; Stack page
+        jsr     get_control_step_ptr    ; Point AY to Control::step_value on stack
         jsr     fadd                    ; FP0 = variable value + step
         lday    name_ptr                ; Store updated value back to variable
         jsr     store_fp0
-        lda     stack_pos               ; Get stack position again
-        clc
-        adc     #Control::end_value     ; Calculate address of end value (carry will be clear)
-        ldy     #>stack
+        jsr     get_control_end_ptr     ; Point AY to Control::end_value on stack
         jsr     fcmp                    ; Compare current with end value
         beq     restore_next_line_ptr   ; Equal: continue
         ldx     stack_pos               ; Reload stack position (clobbered by fcmp)
@@ -200,9 +179,21 @@ exec_pop_2:
         lda     #.sizeof(Control)       ; Free the control record
         jmp     stack_free
 
+; Returns pointer in AY to the Control::step_value or Control::end_value field at stack_pos.
+
+get_control_step_ptr:
+        lda     #Control::step_value
+        bne     get_control_field_ptr   ; Unconditional: Control::step_value > 0
+get_control_end_ptr:
+        lda     #Control::end_value
+get_control_field_ptr:
+        clc
+        adc     stack_pos
+        ldy     #>stack
+        rts
+
 exec_if:
-        jsr     evaluate_expression     ; Evaluate the expression
-        bne     @if_type_mismatch
+        jsr     evaluate_numeric_expression ; Evaluate the expression
         inc     line_pos                ; Skip terminator
         lda     FP0e                    ; Check if zero
         beq     @next_line              ; If zero then don't execute the THEN or any other statements on this line
@@ -210,9 +201,6 @@ exec_if:
         cmp     #TOK_NUM
         beq     @goto
         jmp     dispatch_statement      ; Otherwise execute the THEN
-
-@if_type_mismatch:
-        jmp     raise_type_mismatch
 
 @goto:
         jmp     exec_goto

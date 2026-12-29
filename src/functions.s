@@ -11,8 +11,7 @@ fun_adr:
         rts
 
 fun_asc:
-        jsr     evaluate_expression     ; Evaluate s$ -> S0 (header ptr)
-        lda     expr_type               ; Verify s$ is a string
+        jsr     evaluate_expression     ; Evaluate s$ -> S0 (header ptr), Z=1 if TYPE_NUMBER
         beq     @type_mismatch
         jsr     peek_byte               ; Optional pos argument present?
         cmp     #TOK_COMMA
@@ -26,8 +25,7 @@ fun_asc:
 @has_pos:
         jsr     push_string_s0          ; Push s$ on value stack (GC safe)
         inc     line_pos                ; Skip comma
-        jsr     evaluate_expression     ; Evaluate pos -> FP0
-        jsr     require_number          ; Verify pos is numeric
+        jsr     evaluate_numeric_expression ; Evaluate pos -> FP0 (must be numeric)
         jsr     truncate_fp_to_int      ; pos in AX (1-based)
         cpx     #0                      ; Reject negative or >= 256
         bne     @out_of_range

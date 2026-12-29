@@ -1,0 +1,93 @@
+# SPDX-FileCopyrightText: 2022-2026 Willis Blackburn
+#
+# SPDX-License-Identifier: MIT
+
+source [file join [file dirname [info script]] common.expinc]
+spawn_basic
+
+exec rm -f /tmp/vc83_err_test.bas
+
+# Parse and LIST ERR lines verbatim
+
+test {
+0 ERR BAD "UNCLOSED
+10 PRINT "BEFORE"
+20 ERR 10 PRINT ??? : X=1+
+30 ERR
+40 PRINT "AFTER"
+LIST
+} {
+0 ERR BAD "UNCLOSED
+10 PRINT "BEFORE"
+20 ERR 10 PRINT ??? : X=1+
+30 ERR
+40 PRINT "AFTER"
+
+READY
+}
+
+# Executing line 0 ERR raises ERR: SYNTAX AT 0
+
+test {
+RUN
+} {
+
+ERR: SYNTAX AT 0
+}
+
+# Delete line 0, SAVE, NEW, LOAD round-trip preserves TOK_ERR lines verbatim
+
+test {
+0
+SAVE "/tmp/vc83_err_test.bas"
+} {
+READY
+}
+
+test {
+NEW
+LOAD "/tmp/vc83_err_test.bas"
+LIST
+} {
+10 PRINT "BEFORE"
+20 ERR 10 PRINT ??? : X=1+
+30 ERR
+40 PRINT "AFTER"
+
+READY
+}
+
+# Executing TOK_ERR at line 20 raises ERR: SYNTAX AT 20
+
+test {
+RUN
+} {
+BEFORE
+
+ERR: SYNTAX AT 20
+}
+
+# Fixing/deleting ERR lines allows clean RUN
+
+test {
+20 PRINT "FIXED"
+30
+RUN
+} {
+BEFORE
+FIXED
+AFTER
+
+READY
+}
+
+# Immediate-mode ERR raises ERR: SYNTAX without AT <line>
+
+test {
+ERR TEST
+} {
+
+ERR: SYNTAX
+}
+
+exec rm -f /tmp/vc83_err_test.bas

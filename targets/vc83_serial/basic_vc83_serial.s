@@ -12,3 +12,4 @@ enable_io_channels    = 1
 .include "vc83_serial_init.s"
 .include "vc83_serial_io.s"
 .include "vc83_serial_extension.s"
+.include "vc83_editor.s"

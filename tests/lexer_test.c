@@ -217,12 +217,15 @@ void test_lexer_names(void) {
     // Core functions, I/O channels, and extension tokens ($80+)
     {
         const char line_data_len[] = { TOK_LEN };
+        const char line_data_err[] = { TOK_ERR };
         const char line_data_atn[] = { TOK_ATN };
         const char line_data_ch0[] = { TOK_CHANNEL_0 };
         const char line_data_ch7[] = { TOK_CHANNEL_7 };
         const char line_data_bye[] = { TOK_BYE };
         const char line_data_ver[] = { TOK_VER_S };
 
+        init_buffer("ERR", __LINE__);
+        call_next_token(TOK_ERR, line_data_err, 1, __LINE__);
         init_buffer("LEN", __LINE__);
         call_next_token(TOK_LEN, line_data_len, 1, __LINE__);
         init_buffer("ATN", __LINE__);

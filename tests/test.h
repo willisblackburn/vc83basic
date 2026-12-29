@@ -84,6 +84,7 @@ extern int S1;
 
 extern char buffer[];
 extern Line line_buffer;
+extern char channel_fds[];
 
 extern const char pvm_line[];
 extern const char pvm_statement[];
@@ -142,7 +143,9 @@ char next_token(void);
 
 // list.s
 void list_line(void);
+void list_line_no_num(void);
 void list_statement(void);
+void exec_list(void);
 
 // name.s
 char find_name(/* AX */ const char* name_table_ptr);
@@ -158,6 +161,7 @@ void clear_memory(/* AX */ void* ptr, /* Y */ char size);
 
 // parser.s
 void parse_line(void);
+unsigned char try_parse_line(void);
 void parse_pvm(const char *start);
 int match_token(unsigned char opcode);
 
@@ -168,6 +172,7 @@ void reset_next_line_ptr(void);
 void find_line(/* AX */ int line_number);
 void advance_next_line_ptr(void);
 void insert_or_update_line(void);
+void insert_line_at(void);
 void grow(/* Y */ void* ptr, /* AX */ size_t size);
 void shrink(/* Y */ void* ptr, /* AX */ size_t size);
 
