@@ -300,6 +300,157 @@ void test_insert_or_update_line(void) {
     ASSERT_EQ(err, ERR_OUT_OF_MEMORY);
 }
 
+static void insert_dup_line(int num, const char* data, size_t len) {
+    find_line(num + 1);
+    set_line(num, data, len);
+    insert_line_at();
+    ASSERT_EQ(err, 0);
+}
+
+static void assert_program_lines(const int* nums, const char* const* tags, size_t count) {
+    size_t i;
+    reset_next_line_ptr();
+    for (i = 0; i < count; i++) {
+        ASSERT_EQ(next_line_ptr->number, nums[i]);
+        ASSERT_EQ(next_line_ptr->next_line_offset, sizeof(Line) + strlen(tags[i]));
+        ASSERT_MEMORY_EQ(next_line_ptr->data, tags[i], strlen(tags[i]));
+        advance_next_line_ptr();
+    }
+    ASSERT_EQ(next_line_ptr->next_line_offset, 0);
+    ASSERT_EQ(next_line_ptr->number, -1);
+}
+
+void test_insert_line_at_and_find_duplicates(void) {
+    const int expected_nums[] = { 0, 0, 10, 10, 10, 10, 20 };
+    const char* const expected_tags[] = { "A1", "B1", "B2", "C1", "D1", "E1", "F1" };
+
+    PRINT_TEST_NAME();
+
+    initialize_program();
+
+    insert_dup_line(10, "C1", 2);
+    insert_dup_line(10, "D1", 2);
+    insert_dup_line(10, "E1", 2);
+    insert_dup_line(20, "F1", 2);
+    insert_dup_line(0, "A1", 2);
+    insert_dup_line(0, "B1", 2);
+
+    // Insert at the front of an existing duplicate group via find_line(10) + insert_line_at()
+    find_line(10);
+    ASSERT_EQ(err, 0);
+    set_line(10, "B2", 2);
+    insert_line_at();
+    ASSERT_EQ(err, 0);
+
+    assert_program_lines(expected_nums, expected_tags, 7);
+
+    // find_line returns the first line in each group (including line 0)
+    find_line(0);
+    ASSERT_EQ(err, 0);
+    ASSERT_PTR_EQ(next_line_ptr, program_ptr);
+    ASSERT_EQ(next_line_ptr->number, 0);
+    ASSERT_MEMORY_EQ(next_line_ptr->data, "A1", 2);
+
+    find_line(10);
+    ASSERT_EQ(err, 0);
+    ASSERT_EQ(next_line_ptr->number, 10);
+    ASSERT_MEMORY_EQ(next_line_ptr->data, "B2", 2);
+
+    // Missing line returns err != 0 and points to first line > target
+    find_line(15);
+    ASSERT_NE(err, 0);
+    ASSERT_EQ(next_line_ptr->number, 20);
+
+    find_line(20);
+    ASSERT_EQ(err, 0);
+    ASSERT_EQ(next_line_ptr->number, 20);
+    ASSERT_MEMORY_EQ(next_line_ptr->data, "F1", 2);
+}
+
+void test_insert_or_update_duplicate_group(void) {
+    const int after_replace_nums[] = { 0, 0, 10, 20 };
+    const char* const after_replace_tags[] = { "A1", "B1", "NEW10", "F1" };
+    const int after_del0_nums[] = { 10, 20 };
+    const char* const after_del0_tags[] = { "NEW10", "F1" };
+    const int after_del10_nums[] = { 20 };
+    const char* const after_del10_tags[] = { "F1" };
+
+    PRINT_TEST_NAME();
+
+    initialize_program();
+
+    insert_dup_line(0, "A1", 2);
+    insert_dup_line(0, "B1", 2);
+    insert_dup_line(10, "C1", 2);
+    insert_dup_line(10, "D1", 2);
+    insert_dup_line(10, "E1", 2);
+    insert_dup_line(20, "F1", 2);
+
+    // Replacing line 10 deletes all three existing line 10 records and inserts the new one
+    set_line(10, "NEW10", 5);
+    insert_or_update_line();
+    ASSERT_EQ(err, 0);
+    assert_program_lines(after_replace_nums, after_replace_tags, 4);
+
+    // Bare line number (next_line_offset = sizeof(Line) + 1) deletes entire line 0 group
+    line_buffer.number = 0;
+    line_buffer.next_line_offset = sizeof(Line) + 1;
+    insert_or_update_line();
+    ASSERT_EQ(err, 0);
+    assert_program_lines(after_del0_nums, after_del0_tags, 2);
+
+    // Zero-data line deletes line 10
+    set_line(10, "", 0);
+    insert_or_update_line();
+    ASSERT_EQ(err, 0);
+    assert_program_lines(after_del10_nums, after_del10_tags, 1);
+
+    // Deleting a non-existent line leaves remaining program intact
+    set_line(99, "", 0);
+    insert_or_update_line();
+    ASSERT_EQ(err, 0);
+    assert_program_lines(after_del10_nums, after_del10_tags, 1);
+}
+
+void test_insert_line_at_short_line_guard(void) {
+    const unsigned char short_offsets[] = { 0, sizeof(Line), sizeof(Line) + 1 };
+    const int initial_nums[] = { 10, 20 };
+    const char* const initial_tags[] = { "C1", "F1" };
+    const int final_nums[] = { 5, 10, 20 };
+    const char* const final_tags[] = { "XY", "C1", "F1" };
+    void* old_free;
+    char* old_var;
+    size_t i;
+
+    PRINT_TEST_NAME();
+
+    initialize_program();
+    insert_dup_line(10, "C1", 2);
+    insert_dup_line(20, "F1", 2);
+
+    old_free = free_ptr;
+    old_var = variable_name_table_ptr;
+
+    for (i = 0; i < sizeof(short_offsets); i++) {
+        reset_next_line_ptr();
+        line_buffer.number = 5;
+        line_buffer.next_line_offset = short_offsets[i];
+        insert_line_at();
+        ASSERT_EQ(err, 0);
+        ASSERT_PTR_EQ(free_ptr, old_free);
+        ASSERT_PTR_EQ(variable_name_table_ptr, old_var);
+    }
+    assert_program_lines(initial_nums, initial_tags, 2);
+
+    // Minimum valid line (sizeof(Line) + 2 = 5 bytes) IS inserted
+    reset_next_line_ptr();
+    set_line(5, "XY", 2);
+    ASSERT_EQ(line_buffer.next_line_offset, sizeof(Line) + 2);
+    insert_line_at();
+    ASSERT_EQ(err, 0);
+    assert_program_lines(final_nums, final_tags, 3);
+}
+
 int main(void) {
     initialize_target();
     test_initalize_program();
@@ -309,5 +460,8 @@ int main(void) {
     test_shrink();
     test_find_line();
     test_insert_or_update_line();
+    test_insert_line_at_and_find_duplicates();
+    test_insert_or_update_duplicate_group();
+    test_insert_line_at_short_line_guard();
     return 0;
 }

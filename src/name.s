@@ -188,12 +188,7 @@ find_or_add_variable:
         rts
 
 @array:
-        jsr     evaluate_argument_list  ; Evaluate the array arguments: arity $FF is still in A
-        inc     line_pos                ; Skip ')'
-        eor     #$FF                    ; A is now arity of array reference
-        sta     arity
-        ldax    array_name_table_ptr
-        jsr     find_name               ; Look for an array with this name
+        jsr     find_array              ; Evaluate subscripts (A = $FF) and look up array
         bcc     find_array_element
         mva     arity, D                ; Do DIM var(10, 10, ..., 10); D counts down arity
         jsr     load_ten_fp0            ; Set FP0 to 10
@@ -464,3 +459,14 @@ imul_16:
         ldax    S0
 @overflow:
         rts
+
+; Evaluates array subscript or dimension list (A = $FF on entry) and looks up the array in array_name_table_ptr.
+; Returns C=0 if found (name_ptr set), C=1 if not found.
+
+find_array:
+        jsr     evaluate_argument_list  ; Evaluate the array arguments: arity $FF is still in A
+        inc     line_pos                ; Skip ')'
+        eor     #$FF                    ; A is now arity of array reference
+        sta     arity
+        ldax    array_name_table_ptr
+        jmp     find_name               ; Look for an array with this name

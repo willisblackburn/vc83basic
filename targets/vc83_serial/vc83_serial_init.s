@@ -6,6 +6,8 @@
 
 buffer:         .res 256
 line_buffer:    .res 256
+stack:          .res PRIMARY_STACK_SIZE
+op_stack:       .res OP_STACK_SIZE
 
 .segment "ONCE"     
 
@@ -110,11 +112,5 @@ initialize_target:
         ; 5. Display startup banner to screen
         ; -------------------------------------------------------------------
         jmp     display_startup_banner
-
-.bss
-
-.align 256
-stack:          .res PRIMARY_STACK_SIZE
-op_stack:       .res OP_STACK_SIZE
 
 .code

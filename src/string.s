@@ -426,8 +426,7 @@ phase_5_relocate_string:
 
         txa
         eor     #$FF
-        clc
-        adc     src_ptr                 ; Conceptually this is: SEC, LDA src_ptr, SBC X, if carry clear DEC high byte
+        adc     src_ptr                 ; C=0 from CMP #$FF; compute src_ptr - X - 1
         sta     src_ptr
         bcs     @skip_dec
         dec     src_ptr+1

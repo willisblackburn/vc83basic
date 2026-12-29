@@ -99,8 +99,7 @@ raise_format_error:
 evaluate_string:
         jsr     get_byte                ; A = length, line_pos now points to first character
         jsr     string_alloc_for_copy   ; Allocates on heap, sets dst_ptr = string_ptr + 1
-        mvax    string_ptr, S0          ; S0 = string header pointer
-        inc     expr_type               ; TYPE_STRING
+        jsr     epilog_set_string       ; Set S0 = string_ptr and expr_type = TYPE_STRING
         lda     line_ptr                ; Calculate source address: line_ptr + line_pos
         clc
         adc     line_pos
@@ -233,9 +232,7 @@ op_concat:
         jsr     copy_y_from
         lda     #2 * .sizeof(Value)
         jsr     stack_free              ; Pop both strings from the stack
-        mvax    string_ptr, S0
-        mva     #TYPE_STRING, expr_type
-        rts
+        jmp     epilog_set_string
 
 expr_out_of_range:
         jmp     raise_out_of_range
@@ -540,6 +537,12 @@ stack_free_value_with_type:
 raise_type_mismatch:
         raise   ERR_TYPE_MISMATCH       ; Not the expected type
 
+; Evaluates an expression and raises a type mismatch error unless it is TYPE_NUMBER.
+; Returns with A=0 and Z set.
+
+evaluate_numeric_expression:
+        jsr     evaluate_expression
+
 ; Raises a type mismatch error unless expr_type is TYPE_NUMBER. Returns with A=0 and Z set.
 
 require_number:
@@ -571,8 +574,7 @@ finish_logical_op:
         jmp     int_to_fp
 
 set_up_logical_op:
-        lda     expr_type
-        bne     raise_type_mismatch
+        jsr     require_number
         jsr     truncate_fp_to_int      ; FP0 right operand -> int in AX
         stax    DE                      ; Store returned value in DE
         jsr     pop_fp0                 ; Left operand -> FP0

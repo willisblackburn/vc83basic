@@ -28,8 +28,9 @@ dispatch_statement:
 @not_channel:
         stx     channel                         ; Store final channel (0 or $80..$87)
         pla                                     ; Restore statement token
-.endif
+.else
         sec
+.endif
         sbc     #TOK_PRINT                      ; Convert token to unified index
         bcs     dispatch                        ; Unconditional (token >= TOK_PRINT)
 
@@ -120,14 +121,11 @@ dispatch_prologs:
         .word   pop_int_fp0-1
         .word   pop_string_s0-1
 
+epilog_set_int_fp0:
+        jsr     int_to_fp
 epilog_set_fp0:
         mva     #TYPE_NUMBER, expr_type
         rts
-
-epilog_set_int_fp0:
-        ldy     #TYPE_NUMBER
-        sty     expr_type
-        jmp     int_to_fp
 
 epilog_set_string:
         mvax    string_ptr, S0
@@ -171,6 +169,7 @@ dispatch_vectors_l:
         .byte   <(exec_put-1)
         .byte   <(exec_save-1)
         .byte   <(exec_load-1)
+        .byte   <(raise_syntax_error-1)
         ; --- Core Functions ---
         .byte   <(fun_len-1)
         .byte   <(fun_str_s-1)
@@ -239,6 +238,7 @@ dispatch_vectors_h:
         .byte   >(exec_put-1)
         .byte   >(exec_save-1)
         .byte   >(exec_load-1)
+        .byte   >(raise_syntax_error-1)
         ; --- Core Functions ---
         .byte   >(fun_len-1)
         .byte   >(fun_str_s-1)
@@ -280,24 +280,22 @@ dispatch_flags:
         .byte   0, 0, 0, 0                                                                              ; RUN..POP
         .byte   PROLOG_NONE | (PROLOG_POP_INT << 4)                                                    ; GET, PUT
         .byte   PROLOG_POP_STRING | (PROLOG_POP_STRING << 4)                                            ; SAVE, LOAD
+        .byte   (PROLOG_NONE | EPILOG_NONE) | ((PROLOG_POP_STRING | EPILOG_PUSH_INT) << 4)              ; ERR, LEN
 
         ; --- Core Functions ---
-        .byte   (PROLOG_POP_STRING | EPILOG_PUSH_INT) | ((PROLOG_POP_FP | EPILOG_PUSH_STRING) << 4)    ; LEN, STR$
-        .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_INT) << 4)         ; CHR$, ASC
-        .byte   (PROLOG_POP_STRING | EPILOG_PUSH_FP) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)       ; VAL, PEEK
-        .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_POP_STRING | EPILOG_PUSH_INT) << 4)     ; PEEKW, ADR
-        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)             ; INT, LOG
-        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)             ; EXP, ABS
-        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)             ; SGN, SQR
-        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)       ; RND, LEFT$
-        .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)     ; RIGHT$, USR
-        .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_NONE | EPILOG_PUSH_INT) << 4)        ; MID$, FRE
+        .byte   (PROLOG_POP_FP | EPILOG_PUSH_STRING) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)     ; STR$, CHR$
+        .byte   (PROLOG_NONE | EPILOG_PUSH_INT) | ((PROLOG_POP_STRING | EPILOG_PUSH_FP) << 4)           ; ASC, VAL
+        .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)          ; PEEK, PEEKW
+        .byte   (PROLOG_POP_STRING | EPILOG_PUSH_INT) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)         ; ADR, INT
+        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)              ; LOG, EXP
+        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)              ; ABS, SGN
+        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)              ; SQR, RND
+        .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)    ; LEFT$, RIGHT$
+        .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)       ; USR, MID$
+        .byte   (PROLOG_NONE | EPILOG_PUSH_INT) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)             ; FRE, INKEY$
 .ifdef enable_trig_functions
-        .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)           ; INKEY$, SIN
-        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)             ; COS, TAN
-        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | (0 << 4)                                             ; ATN + padding
-.else
-        .byte   (PROLOG_NONE | EPILOG_PUSH_STRING) | (0 << 4)                                           ; INKEY$ + padding
+        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)              ; SIN, COS
+        .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)              ; TAN, ATN
 .endif
 .if .definedmacro(extension_flags)
         .res    (64 - core_dispatch_count) / 2, 0                                                       ; Pad core to $80 when extensions exist

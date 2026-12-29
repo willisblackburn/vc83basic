@@ -9,12 +9,7 @@ exec_dim:
         jsr     get_name                ; Get the name and type
         lda     arity                   ; See if it's an array name
         bpl     @invalid_variable       ; Nope
-        jsr     evaluate_argument_list  ; Evaluate the dimensions values (A = arity = $FF)
-        inc     line_pos                ; Skip ')'
-        eor     #$FF                    ; Invert to get number of arguments
-        sta     arity
-        ldax    array_name_table_ptr    ; Look for the name in the name table
-        jsr     find_name
+        jsr     find_array              ; Evaluate dimensions (A = $FF) and look up in array table
         bcc     raise_exists
         jsr     dimension_array         ; Go do it
         jsr     peek_byte               ; Check for comma (more arrays)

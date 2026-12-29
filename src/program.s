@@ -45,6 +45,7 @@ reset_program:
         sty     free_ptr+1
         lda     #0                      ; Load zero into A
         sta     channel                 ; Reset channel to 0
+        sta     parse_catch_sp          ; Ensure try_parse_line catch is clear
         tay                             ; Write index is also zero
         sta     (variable_name_table_ptr),y ; Initialize variable name table to 0
         sta     (array_name_table_ptr),y    ; Initialize array name table to 0
@@ -144,39 +145,40 @@ compare_next_line_to_target:
         rts     
 
 ; Updates the program based on the information in line_buffer.
-; If the line number in line_buffer is in the program, remove it.
-; If line_buffer contains a new line, then insert it into the program.
+; Deletes all consecutive lines matching the line number in line_buffer, then inserts the new line if non-blank.
 
 insert_or_update_line:
         ldax    line_buffer+Line::number    ; Load line number into AX
-        jsr     find_line               ; Go find it
-        bcs     @insert                 ; Not found, just insert the new line
+        jsr     find_line               ; Find first matching line (or insertion point)
+        bcs     insert_line_at          ; Not found; insert the new line
 
-; next_line_ptr points to a line that we have to remove.
+; next_line_ptr points to a line that we have to remove. Loop until all consecutive lines with the same number
+; have been removed.
 
+@delete_loop:
         ldy     #Line::next_line_offset
         lda     (next_line_ptr),y       ; Get next line offset into A
+        beq     insert_line_at          ; Never delete the sentinel line
         pha                             ; Save the next line offset on the stack; it will be the shrink length
         jsr     advance_next_line_ptr   ; Advance next_line_ptr to next line
         pla                             ; Get the length of the line back off the stack
         ldy     #next_line_ptr          ; Select next_line_ptr as the pointer to move
         jsr     shrink_a
+        jsr     compare_next_line_to_target ; Does the following line also share line_number?
+        beq     @delete_loop            ; Yes -> delete consecutive duplicate too
 
-; Insert the new line, if there is one.
-; There is a line if next_line_offset is greater than the offset of the data field.
-; next_line_ptr points to where this new line should go.
+; Inserts line_buffer into the program at next_line_ptr, if line_buffer contains a non-blank line.
+; Does not call reset_line_pointers; callers manage CONT/DATA invalidation.
 
-@insert:
+.export insert_line_at
+insert_line_at:
         lda     line_buffer+Line::next_line_offset  ; Load length of line which should be <= 255
-        tax                             ; Save in X since we'll need it again
         cmp     #.sizeof(Line) + 2      ; Compare next line offset with minimum line size
         bcc     @done                   ; If less, line is blank, nothing to insert
-        ldphaa  next_line_ptr           ; Push next_line_ptr onto stack so we can get it back later
 
-        txa                             ; Copy line length back into A as the amount to grow
         ldy     #next_line_ptr          ; Select next_line_ptr as the pointer to move
-        jsr     grow_a                  ; Create space for the new line
-        plstaa  dst_ptr                 ; Restore the previous next_line_ptr into dst_ptr
+        jsr     grow_a                  ; Create space for the new line (preserves src_ptr = old next_line_ptr)
+        mvax    src_ptr, dst_ptr        ; Destination is original next_line_ptr
         ldax    #line_buffer            ; Set up copy source
         ldy     line_buffer+Line::next_line_offset  ; Length of the new line
         jmp     copy_y_from             ; Copy the line into the program
@@ -228,15 +230,14 @@ grow:
 shrink_a:
         ldx     #0
 shrink:
-        eor     #$FF                    ; Negate AX and store in DE
+        sec                             ; Negate AX via ~AX + 1 and store in DE
+        eor     #$FF
+        adc     #0
         sta     D
         txa
         eor     #$FF
-        sta     E                       ; DE is now -AX-1; we still have to add 1
-        inc     D
-        bne     @skip_increment         ; Increment of D didn't roll over, so don't increment E
-        inc     E
-@skip_increment:
+        adc     #0
+        sta     E
         jsr     grow_shrink_common
         jmp     copy
 
@@ -258,9 +259,9 @@ grow_shrink_common:
         lda     free_ptr
         sbc     src_ptr
         pha                             ; Store low byte of size
-        lda     free_ptr+1      
-        sbc     src_ptr+1      
-        pha                             ; High byte of size
+        lda     free_ptr+1
+        sbc     src_ptr+1
+        tax                             ; Keep high byte of size in X across pointer loop
 @next_ptr:
         clc
         lda     0,y                     ; Do the same thing only without setting src_ptr and dest_ptr
@@ -273,5 +274,5 @@ grow_shrink_common:
         iny
         cpy     #string_ptr             ; Is Y now pointing at string_ptr?
         bne     @next_ptr               ; Nope, keep going
-        plax                            ; Load AX with size to prepare for call to copy
+        pla                             ; Load low byte of size into A (high byte in X)
         rts

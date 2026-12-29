@@ -78,6 +78,9 @@ word(himem_ptr, void*)
 comment The line number sought by find_line
 word(line_number)
 
+comment Previous line number printed by LIST (used to suppress duplicate line numbers)
+word(prev_line_number)
+
 comment Pointer to current name table entry
 word(name_ptr, char*)
 
@@ -160,6 +163,9 @@ byte(string_flag)
 
 comment Active I/O channel for current statement (bit 7 set if channel was set by command)
 byte(channel)
+
+comment Saved hardware stack pointer for non-raising try_parse_line (0 = uncaught)
+byte(parse_catch_sp)
 
 comment State of the pseudo-random number generator
 var(rnd_value, .sizeof(UnpackedFloat::t), unsigned long)
