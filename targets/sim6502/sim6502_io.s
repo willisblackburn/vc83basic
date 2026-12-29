@@ -21,6 +21,7 @@ get_byte_buf:     .res 1
 put_byte_buf:     .res 1
 console_column:   .res 1
 save_load_fd:     .res 1
+list_file_open:   .res 1
 
 .code
 
@@ -47,6 +48,7 @@ copy_s0_to_buffer_nul:
 ; Reset handler. Closes all open channels (1..7).
 
 on_reset:
+        mva     #0, list_file_open
         ldx     #1
 @loop:
         lda     channel_fds,x
@@ -65,6 +67,7 @@ on_reset:
         rts
 
 enable_console:
+        jsr     list_close              ; Close list file if interrupted by error or break
         clc                             ; Carry clear to display READY prompt
         rts
 
@@ -405,5 +408,65 @@ load:
 ; Returns carry clear if ok, carry set if error.
 
 xio:
+        clc
+        rts
+
+; Opens channel 7 for writing a program listing to file.
+; S0 = filename string, length in (BC)
+; Returns carry clear on success, carry set on error.
+
+list_open:
+        lda     channel_fds+7           ; Unconditionally close channel 7 if open
+        cmp     #$FF
+        beq     @closed
+        pha
+        mva     #$FF, channel_fds+7
+        pla
+        ldx     #0
+        jsr     _close
+
+@closed:
+        jsr     copy_s0_to_buffer_nul
+        ldax    #buffer
+        jsr     pushax                  ; Filename
+        lda     #(O_WRONLY | O_CREAT | O_TRUNC)
+        jsr     pusha0
+        lda     #$FF                    ; 0777
+        ldx     #$01
+        jsr     pushax
+        ldy     #6
+        jsr     _open
+        cpx     #$80
+        bcs     @err
+        sta     channel_fds+7
+        mva     #7, channel
+        mva     #1, list_file_open
+        clc
+        rts
+
+@err:
+        sec
+        rts
+
+; Closes channel 7 if opened by list_open, restoring channel 0.
+; Returns carry clear on success (or if not open), carry set on error.
+
+list_close:
+        lda     list_file_open
+        beq     @not_open
+        mva     #0, list_file_open
+        sta     channel
+        lda     channel_fds+7
+        cmp     #$FF
+        beq     @not_open
+        pha
+        mva     #$FF, channel_fds+7
+        pla
+        ldx     #0
+        jsr     _close
+        cpx     #$80
+        rts
+
+@not_open:
         clc
         rts

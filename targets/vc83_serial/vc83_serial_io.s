@@ -5,6 +5,7 @@
 .segment "BSS"
 default_channel: .res 1
 load_device:     .res 1
+list_file_open:  .res 1
 .segment "CODE"
 
 ; ===========================================================================
@@ -56,6 +57,9 @@ ensure_console_visible:
 ; Returns carry clear to display READY, carry set to suppress READY.
 ; ===========================================================================
 enable_console:
+        pha                             ; Preserve program_state across list_close
+        jsr     list_close              ; Close channel 7 if interrupted during LIST "file"
+        pla
         cmp     #ERR_STOPPED + 1        ; Check if stopped (STOP/Ctrl-C) or normal termination (PS_READY)
         bcc     @check_suppress         ; Suppress READY / STOPPED if <= ERR_STOPPED
         lda     default_channel         ; Error occurred; check if SOURCE is active
@@ -116,6 +120,7 @@ console_move_bottom:
 ; break interrupt handler, and registers the NMI warm-start entry point.
 on_reset:
         stz     default_channel         ; Clear redirected channel on reset
+        stz     list_file_open          ; Clear list file flag on reset
         ldx     #7
 @loop:
         phx
@@ -501,4 +506,37 @@ load:
 @load_format_err:
         jsr     initialize_program
         sec
+        rts
+
+; Opens channel 7 for writing a program listing to file.
+; S0 = filename string, length in (BC)
+; Returns carry clear on success, carry set on error.
+list_open:
+        lda     #7                      ; Unconditionally close channel 7 before reusing
+        jsr     API_CLOSE
+        lda     #7
+        sta     channel
+        lda     #OPEN_CREATE            ; Create / overwrite
+        jsr     open_channel            ; Opens filename in S0 / (BC) on channel 7
+        bcc     @open_ok
+        stz     channel                 ; Restore console channel on open failure
+        rts
+
+@open_ok:
+        mva     #1, list_file_open
+        clc
+        rts
+
+; Closes channel 7 if opened by list_open, restoring channel 0.
+; Returns carry clear on success (or if not open), carry set on error.
+list_close:
+        lda     list_file_open
+        beq     @not_open
+        stz     list_file_open
+        stz     channel
+        lda     #7
+        jmp     API_CLOSE
+
+@not_open:
+        clc
         rts

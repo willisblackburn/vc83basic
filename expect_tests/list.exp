@@ -74,4 +74,127 @@ LIST
 } {
 10 DATA 1,2,3
 20 DATA TEXT WITHOUT QUOTES, "TEXT WITH QUOTES", 3.14159, !@#
+
+READY
 }
+
+# LIST to file
+
+proc assert_file_eq {path expected} {
+    set f [open $path r]
+    set actual [read $f]
+    close $f
+    if {$actual ne $expected} {
+        puts "**** FAILED: $path contents mismatch"
+        puts "Expected:\n$expected"
+        puts "Actual:\n$actual"
+        exit 1
+    }
+}
+
+exec rm -f /tmp/vc83_list_exp.bas /tmp/vc83_list_nope.bas /tmp/vc83_list_ch7.txt
+
+test {
+NEW
+} {
+READY
+}
+
+test {
+10 PRINT "ONE"
+20 PRINT "TWO"
+30 PRINT "THREE"
+40 END
+LIST "/tmp/vc83_list_exp.bas"
+} {
+READY
+}
+assert_file_eq "/tmp/vc83_list_exp.bas" "10 PRINT \"ONE\"\n20 PRINT \"TWO\"\n30 PRINT \"THREE\"\n40 END\n"
+
+# String variable and range overwrite
+test {
+F$="/tmp/vc83_list_exp.bas" : LIST F$,20,30
+} {
+READY
+}
+assert_file_eq "/tmp/vc83_list_exp.bas" "20 PRINT \"TWO\"\n30 PRINT \"THREE\"\n"
+
+# String expression and single line
+test {
+LIST "/tmp/vc83_list_"&"exp.bas",20
+} {
+READY
+}
+assert_file_eq "/tmp/vc83_list_exp.bas" "20 PRINT \"TWO\"\n"
+
+# Empty range writes 0-byte file
+test {
+LIST "/tmp/vc83_list_exp.bas",100,200
+} {
+READY
+}
+assert_file_eq "/tmp/vc83_list_exp.bas" ""
+
+# Reclaim already-open channel 7
+test {
+OPEN #7 "/tmp/vc83_list_ch7.txt",50 : LIST "/tmp/vc83_list_exp.bas",10
+} {
+READY
+}
+assert_file_eq "/tmp/vc83_list_exp.bas" "10 PRINT \"ONE\"\n"
+
+# Pre-open validation and syntax errors
+test {
+LIST "/tmp/vc83_list_nope.bas","BAD"
+} {
+ERR: TYPE?
+}
+if {[file exists "/tmp/vc83_list_nope.bas"]} {
+    puts "**** FAILED: /tmp/vc83_list_nope.bas should not have been created"
+    exit 1
+}
+
+test {
+LIST 10,20,30
+} {
+ERR: SYNTAX
+}
+
+test {
+LIST #1
+} {
+ERR: SYNTAX
+}
+
+# LIST inside running program restores console output afterward
+test {
+NEW
+} {
+READY
+}
+
+test {
+10 LIST "/tmp/vc83_list_exp.bas" : PRINT "DONE"
+RUN
+} {
+DONE
+
+READY
+}
+assert_file_eq "/tmp/vc83_list_exp.bas" "10 LIST \"/tmp/vc83_list_exp.bas\":PRINT \"DONE\"\n"
+
+# Empty program writes 0-byte file
+test {
+NEW
+} {
+READY
+}
+
+test {
+LIST "/tmp/vc83_list_exp.bas"
+} {
+READY
+}
+assert_file_eq "/tmp/vc83_list_exp.bas" ""
+
+exec rm -f /tmp/vc83_list_exp.bas /tmp/vc83_list_nope.bas /tmp/vc83_list_ch7.txt
