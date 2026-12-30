@@ -536,3 +536,5 @@ pvm_arg_list:
         RETURN
 
         invoke_if_defined extension_pvm_code
+
+.code

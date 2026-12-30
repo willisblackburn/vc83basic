@@ -69,7 +69,7 @@ Hardware and OS facts shaping this design:
 - **Choice**: Place one shared `bank_call` routine (58 bytes) and 4 target-only zero-page scratch bytes (`bank_ptr` 2 B, `bank_a` 1 B, `bank_p` 1 B, allocated in `.zeropage` inside `vc83_bank.s` using `$D8–$DB` from the 40 free bytes `$D8–$FF`) in unbanked `CODE`. Each banked entry point declares a 6-byte stub in unbanked `CODE`:
   ```asm
   .macro bank_stub target
-          .ident(.concat("stub_", .string(target))):
+          .ident(.concat(.string(target), "_stub")):
           jsr     bank_call
           .byte   <.bank(target)
           .word   target
@@ -77,7 +77,7 @@ Hardware and OS facts shaping this design:
   ```
   `bank_call` saves `A` and `P` in ZP, pops the stub's return address into `bank_ptr`, pushes the current `BANK_SELECT_C` onto the hardware stack, reads the bank byte at `(bank_ptr)+1` into `BANK_SELECT_C` and the 16-bit target address at `(bank_ptr)+2..3` into `bank_ptr`, restores `Y`, `A`, and `P`, calls `jsr @dispatch` (`jmp (bank_ptr)`), then saves exit `A`/`P`, pops and restores `BANK_SELECT_C`, restores exit `A`/`P`, and returns directly to the original caller via `rts`.
 - **Rationale**:
-  - `src/dispatch.s` requires zero changes — `extension_vectors_l`/`h` simply reference `stub_<fn>`.
+  - `src/dispatch.s` requires zero changes — `extension_vectors_l`/`h` simply reference `<fn>_stub`.
   - Full `A`/`X`/`Y`/`P` preservation handles `PROLOG_POP_INT`, `PROLOG_POP_STRING`, `EPILOG_PUSH_INT`, and Carry-returning calls uniformly.
   - Hardware-stack saving of `BANK_SELECT_C` supports nested cross-bank calls (e.g., `SPI$(1, BUF$(...))`) and interacts cleanly with `try_parse_line`'s `parse_catch_sp` unwind.
   - `<.bank(target)` means relocating a function between banks requires editing only its `.segment` line.
@@ -88,12 +88,12 @@ Hardware and OS facts shaping this design:
   - Define `BANK_SELECT_B := $01` and `BANK_SELECT_C := $02` in `vc83_serial.inc`.
   - In `startup` (`vc83_serial_startup.s`), set `BANK_SELECT_A = $0A` and `BANK_SELECT_B = $0B` immediately before calling `initialize_target`.
   - In `warm_start` (`vc83_serial_io.s`), restore `BANK_SELECT_A = $0A` and `BANK_SELECT_B = $0B` immediately on entry (before checking `"VBAS"`).
-  - In `initialize_target` (`vc83_serial_init.s`), set `himem_ptr` to `$C000` (matching `__HIMEM__`), and duplicate Palette 0 to Palettes 1–3 through `BANK_SELECT_D = $B0` (`$D800..$DF00`) instead of borrowing `BANK_SELECT_A`.
+  - In `initialize_target` (`vc83_serial_init.s`), remove the redundant hardcoded `himem_ptr` assignment (since `initialize_program` sets `himem_ptr` from `__MAIN_START__ + __MAIN_SIZE__`), and duplicate Palette 0 to Palettes 1–3 through `BANK_SELECT_D = $B0` (`$D800..$DF00`) instead of borrowing `BANK_SELECT_A`.
 - **Rationale**: Keeps Windows A and B permanently mapped to `$0A` and `$0B` throughout both initialization and warm restarts.
 
 ### 5. Initial module placement in `BANK_C` and `BANK_D`
-- **Bank C (`$0C`)**: All of `vc83_editor.s` code (`3,660` B in `BANK_C`) and BSS (`276` B in `BANK_C_BSS`, including `ed_clip_buf` which is only accessed via direct CPU loads/stores, never via OS `io_ptr`) = `3,936 / 4,096` B (`160` B spare). One stub: `stub_exec_ed`.
-- **Bank D (`$0D`)**: I/O port commands split out of `vc83_serial_extension.s` (`exec_spiopen`, `exec_spiclose`, `exec_spiwrite`, `fun_spi_s`, `exec_i2copen`, `exec_i2cclose`, `exec_i2cwrite`, `fun_i2c_s`, `exec_portdir`, `exec_portwrite`, `exec_portreset`, `exec_portpwm`, `fun_port`, `fun_portadc`, `fun_buf_s`, plus private helpers `pack_arg_list`, `check_io_port`, `call_spixfer`, `call_i2cxfer`, `do_bus_write`, `io_close`, `set_io_buffer_s0`, `set_io_buffer_byte`, `alloc_copy_s0`) = `960 / 4,096` B (`3,136` B spare). Fifteen stubs in unbanked `CODE`.
+- **Bank C (`$0C`)**: All of `vc83_editor.s` code (`3,660` B in `BANK_C`) and BSS (`276` B in `BANK_C_BSS`, including `ed_clip_buf` which is only accessed via direct CPU loads/stores, never via OS `io_ptr`) = `3,936 / 4,096` B (`160` B spare). One stub: `exec_ed_stub`.
+- **Bank D (`$0D`)**: I/O port commands extracted from `vc83_serial_extension.s` into a standalone module `vc83_port_io.s` (`exec_spiopen`, `exec_spiclose`, `exec_spiwrite`, `fun_spi_s`, `exec_i2copen`, `exec_i2cclose`, `exec_i2cwrite`, `fun_i2c_s`, `exec_portdir`, `exec_portwrite`, `exec_portreset`, `exec_portpwm`, `fun_port`, `fun_portadc`, `fun_buf_s`, plus private helpers `pack_arg_list`, `check_io_port`, `call_spixfer`, `call_i2cxfer`, `do_bus_write`, `io_close`, `set_io_buffer_s0`, `set_io_buffer_byte`, `alloc_copy_s0`) = `966 / 4,096` B (`3,130` B spare). Fifteen stubs in unbanked `CODE`.
   - Shared argument helpers (`eval_byte_arg`, `eval_next_byte_arg`, `eval_next_int_arg`, `require_int_fp0`, `require_byte_fp0`, `require_byte_ax`, `pop_byte_fp0`, `eval_next_string_arg`, `io_error`, `io_range_err`, `io_type_mismatch` — 49 B) and `tmp_l`/`tmp_h` (used as an OS `io_ptr` scratch byte by `set_io_buffer_byte` with `io_seg = $00`) remain in unbanked `CODE`/`BSS` because non-banked commands (`XIO`, `MIDI`, `HEX$`, `LE`/`BE`, `BITX`) also call them.
 
 ### 6. Restore `.code` at end of `src/lexer.s` and `src/parser.s`
@@ -103,6 +103,6 @@ Hardware and OS facts shaping this design:
 ## Risks / Trade-offs
 
 - **Bank C headroom (`160` bytes remaining)**: `vc83_editor.s` + `BANK_C_BSS` uses 3,936 of 4,096 bytes. If future features (such as `F1` help hooks in `basic-help`) exceed 160 bytes in `vc83_editor.s`, `ed_clip_buf` (`240` bytes) can be moved to unbanked `BSS` or `BANK_C` code can call into another bank via `bank_stub`.
-- **Direct cross-bank calls are not caught by `ld65`**: If code in Bank C directly `jsr`s a symbol in Bank D without going through its `stub_*` entry, it will jump to the wrong bank. Mitigation: keep all banked internal helpers private to their bank, and only export `stub_*` names to `vc83_serial.inc` dispatch vectors and external callers.
+- **Direct cross-bank calls are not caught by `ld65`**: If code in Bank C directly `jsr`s a symbol in Bank D without going through its `*_stub` entry, it will jump to the wrong bank. Mitigation: keep all banked internal helpers private to their bank, and only export `*_stub` names to `vc83_serial.inc` dispatch vectors and external callers.
 - **Zero-page scratch in `bank_call` (`bank_a`, `bank_p`, `bank_ptr`)**: Safe for re-entrancy because those bytes are only live inside `bank_call`'s prologue/epilogue and never across the target invocation, and `keyboard_irq_handler` never calls `bank_call`.
 - **`FRE(0)` signedness above 32,767 bytes**: Out of scope per user decision; `FRE(0)` will report negative values while free memory exceeds 32,767 bytes until addressed separately, while the startup banner (`init.s`) already adjusts for >32 KB and reports the exact positive byte count.

@@ -33,7 +33,7 @@ KEY_SHIFT_DOWN      = $95
 KEY_SHIFT_LEFT      = $96
 KEY_SHIFT_RIGHT     = $97
 
-.segment "BSS"
+.segment "BANK_C_BSS"
 
 ed_top_ptr:         .res 2              ; First visible program line (or sentinel)
 ed_cur_ptr:         .res 2              ; Active program line (or line after ed_new_line)
@@ -65,7 +65,7 @@ ed_old_len:         .res 1              ; Original byte length of line being com
 ed_lead_flag:       .res 1              ; Bit 0: '0'..'9'/'$' lead; bit 1: '+'/'-'/'.' lead
 ed_tmp:             .res 1              ; Short-lived scratch byte
 
-.segment "CODE"
+.segment "BANK_C"
 
 ; ===========================================================================
 ; exec_ed: ED [<line_number>]
@@ -1829,3 +1829,7 @@ ed_shr3_ay:
         dey
         bne     @loop
         rts
+
+.code
+
+bank_stub exec_ed

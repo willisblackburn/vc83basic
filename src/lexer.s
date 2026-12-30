@@ -315,3 +315,5 @@ next_token:
         lda     C
         rts
 
+.code
+

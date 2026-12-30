@@ -143,6 +143,8 @@ on_reset:
 
 ; Warm-start entry point invoked by OS NMI handler on Ctrl+Alt+Backspace.
 warm_start:
+        mva     #$0A, BANK_SELECT_A     ; Restore $A000-$AFFF native RAM mapping
+        mva     #$0B, BANK_SELECT_B     ; Restore $B000-$BFFF native RAM mapping
         ldy     #3                      ; Verify 4-byte "VBAS" header in RAM
 @check_vbas:
         lda     __BSS_RUN__ + __BSS_SIZE__,y

@@ -30,9 +30,6 @@ initialize_target:
         lda     #OP_STACK_SIZE
         sta     op_stack_pos
 
-        ; Set HIMEM to top of RAM
-        mvax    #$A000, himem_ptr
-
         jmp     @start_init
 
 @init_fail:
@@ -72,24 +69,21 @@ initialize_target:
         jmp     @init_fail
 @open_palette_ok:
 
-        mva     #$B0, BANK_SELECT_A     ; Window A ($A000-$AFFF) -> Palette RAM ($B0800-$B0FFF)
+        mva     #$B0, BANK_SELECT_D     ; Window D ($D000-$DFFF) -> Palette RAM ($B0800-$B0FFF)
 
-        ; Duplicate Palette 0 to Palette 1 ($AA00), Palette 2 ($AC00), Palette 3 ($AE00)
+        ; Duplicate Palette 0 to Palette 1 ($DA00), Palette 2 ($DC00), Palette 3 ($DE00)
         ldx     #0
 @dup_pal:
-        lda     $A800, x
-        sta     $AA00, x
-        sta     $AC00, x
-        sta     $AE00, x
-        lda     $A900, x
-        sta     $AB00, x
-        sta     $AD00, x
-        sta     $AF00, x
+        lda     $D800, x
+        sta     $DA00, x
+        sta     $DC00, x
+        sta     $DE00, x
+        lda     $D900, x
+        sta     $DB00, x
+        sta     $DD00, x
+        sta     $DF00, x
         inx
         bne     @dup_pal
-
-        ; Restore BANK_SELECT_A = 0
-        stz     BANK_SELECT_A
 
         ; -------------------------------------------------------------------
         ; 3. Initialize text graphics mode (80x25 text on Layer 2, GRMODE 0)
