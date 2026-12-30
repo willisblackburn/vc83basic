@@ -857,14 +857,20 @@ exec_sync:
         cmp     #128                            ; Limit to max 127 frames (~2.1s)
         bcs     @out_of_range
 
-        clc
-        adc     sync_last_frame
-        sta     sync_last_frame
+        tay                                     ; Save frame count across SRC_ADDR setup
 
         ; Point SRC_ADDR to VCGA Frame Count [7:0] at $B0082
         stz     MODE
-        mvax    #$0082, SRC_ADDR
+        mva     #$82, SRC_ADDR
+        stz     SRC_ADDR+1
         mva     #$B0, SRC_ADDR+2
+
+        tya
+        beq     @reset                          ; n = 0: reset baseline immediately
+
+        clc
+        adc     sync_last_frame
+        sta     sync_last_frame
 
 @spin:
         lda     sync_last_frame
@@ -873,7 +879,8 @@ exec_sync:
         beq     @done
         bpl     @spin
 
-        ; Target is overdue (in the past); reset baseline to current frame
+@reset:
+        ; Reset baseline to current frame (n = 0 or target is overdue)
         mva     SRC_DATA, sync_last_frame
 
 @done:

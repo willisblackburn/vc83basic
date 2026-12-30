@@ -62,6 +62,7 @@ void test_list_statement(void) {
     const char list_line_data_1[] = { 0, TOK_LIST, 0 };
     const char list_line_data_2[] = { 0, TOK_LIST, TOK_NUM, '1', '0', '0' | EOT, 0 };
     const char list_line_data_3[] = { 0, TOK_LIST, TOK_NUM, '1', '0', '0' | EOT, TOK_COMMA, TOK_NUM, '5', '0', '0' | EOT, 0 };
+    const char list_line_data_4[] = { 0, TOK_LIST, TOK_STRING, 7, 'O', 'U', 'T', '.', 'B', 'A', 'S', '"' | EOT, TOK_COMMA, TOK_NUM, '1', '0' | EOT, TOK_COMMA, TOK_NUM, '2', '0' | EOT, 0 };
     const char data_line_data_1[] = { 0, TOK_DATA, 'H', 'E', 'L', 'L', 'O', ',', '\"', 'X', ',', 'Y', '\"', ',', '5', 0 };
     const char extension_line_data_1[] = { 0, TOK_BYE, 0 };
     const char extension_line_data_2[] = { 0, TOK_OPEN, TOK_CHANNEL_1, TOK_STRING, 1, 'F', '"' | EOT, 0 };
@@ -111,6 +112,7 @@ void test_list_statement(void) {
     call_list_statement(list_line_data_1, sizeof list_line_data_1, "LIST", __LINE__);
     call_list_statement(list_line_data_2, sizeof list_line_data_2, "LIST 100", __LINE__);
     call_list_statement(list_line_data_3, sizeof list_line_data_3, "LIST 100,500", __LINE__);
+    call_list_statement(list_line_data_4, sizeof list_line_data_4, "LIST \"OUT.BAS\",10,20", __LINE__);
     call_list_statement(data_line_data_1, sizeof data_line_data_1, "DATA HELLO,\"X,Y\",5", __LINE__);
     call_list_statement(extension_line_data_1, sizeof extension_line_data_1, "BYE", __LINE__);
     call_list_statement(extension_line_data_2, sizeof extension_line_data_2, "OPEN #1 \"F\"", __LINE__);
@@ -271,6 +273,101 @@ void test_exec_list_duplicates_and_ranges(void) {
     ASSERT_STRING_EQ(out, "20 PRINT \"END\"\n");
 }
 
+static void read_file_contents(const char* path, char* out, size_t out_size) {
+    int fd;
+    int n;
+
+    fd = open(path, O_RDONLY);
+    ASSERT_GE(fd, 0);
+    n = read(fd, out, out_size - 1);
+    ASSERT_GE(n, 0);
+    out[n] = '\0';
+    close(fd);
+}
+
+static void run_list_stmt(const char* cmd, char expect_err) {
+    strcpy(buffer, cmd);
+    parse_line();
+    ASSERT_EQ(err, 0);
+    line_ptr = &line_buffer;
+    line_pos = offsetof(Line, data) + 2;
+    channel = 0;
+    exec_list();
+    ASSERT_EQ(err, expect_err);
+}
+
+void test_exec_list_to_file(void) {
+    static char out[256];
+    const char* out_path = "/tmp/vc83_list_to_file_test.bas";
+    const char* bad_path = "/tmp/vc83_list_to_file_bad.bas";
+    const char* ch7_path = "/tmp/vc83_list_to_file_ch7.txt";
+    int fd;
+
+    PRINT_TEST_NAME();
+
+    unlink(out_path);
+    unlink(bad_path);
+    unlink(ch7_path);
+
+    initialize_program();
+    insert_parsed_dup(10, "10 A=1");
+    insert_parsed_dup(10, "10 B=2");
+    insert_parsed_dup(20, "20 PRINT A+B");
+    insert_parsed_dup(30, "30 END");
+    insert_parsed_dup(100, "100 REM END");
+
+    // Full listing to file (line 100 > filename length verifies string_alloc did not clobber line_number)
+    run_list_stmt("LIST \"/tmp/vc83_list_to_file_test.bas\"", 0);
+    ASSERT_EQ(channel, 0);
+    ASSERT_EQ(channel_fds[7], (char)-1);
+    read_file_contents(out_path, out, sizeof out);
+    ASSERT_STRING_EQ(out, "10 A=1\nB=2\n20 PRINT A+B\n30 END\n100 REM END\n");
+
+    // Single line number (overwrites file, includes continuation lines)
+    run_list_stmt("LIST \"/tmp/vc83_list_to_file_test.bas\", 10", 0);
+    read_file_contents(out_path, out, sizeof out);
+    ASSERT_STRING_EQ(out, "10 A=1\nB=2\n");
+
+    // Line range
+    run_list_stmt("LIST \"/tmp/vc83_list_to_file_test.bas\", 20, 30", 0);
+    read_file_contents(out_path, out, sizeof out);
+    ASSERT_STRING_EQ(out, "20 PRINT A+B\n30 END\n");
+
+    // Empty range creates 0-byte file
+    run_list_stmt("LIST \"/tmp/vc83_list_to_file_test.bas\", 200, 300", 0);
+    read_file_contents(out_path, out, sizeof out);
+    ASSERT_STRING_EQ(out, "");
+
+    // Reclaims an already-open channel 7
+    fd = open(ch7_path, O_WRONLY | O_CREAT | O_TRUNC, 0x1FF);
+    ASSERT_GE(fd, 0);
+    channel_fds[7] = (char)fd;
+    run_list_stmt("LIST \"/tmp/vc83_list_to_file_test.bas\", 30", 0);
+    ASSERT_EQ(channel, 0);
+    ASSERT_EQ(channel_fds[7], (char)-1);
+    read_file_contents(out_path, out, sizeof out);
+    ASSERT_STRING_EQ(out, "30 END\n");
+
+    // Argument validation happens before opening/creating file
+    run_list_stmt("LIST \"/tmp/vc83_list_to_file_bad.bas\", \"X\"", ERR_TYPE_MISMATCH);
+    ASSERT_LT(open(bad_path, O_RDONLY), 0);
+
+    run_list_stmt("LIST \"/tmp/vc83_list_to_file_bad.bas\", 10, \"Y\"", ERR_TYPE_MISMATCH);
+    ASSERT_LT(open(bad_path, O_RDONLY), 0);
+
+    run_list_stmt("LIST 10, 20, 30", ERR_SYNTAX_ERROR);
+
+    // Empty program creates 0-byte file
+    initialize_program();
+    run_list_stmt("LIST \"/tmp/vc83_list_to_file_test.bas\"", 0);
+    read_file_contents(out_path, out, sizeof out);
+    ASSERT_STRING_EQ(out, "");
+
+    unlink(out_path);
+    unlink(bad_path);
+    unlink(ch7_path);
+}
+
 int main(void) {
 
     initialize_target();
@@ -278,6 +375,7 @@ int main(void) {
     test_list_line();
     test_list_line_no_num();
     test_exec_list_duplicates_and_ranges();
+    test_exec_list_to_file();
 
     return 0;
 }

@@ -434,6 +434,12 @@ pvm_list:
         GUARD TOK_COLON
         GUARD TOK_EOL
         CALL pvm_expression
+.ifdef enable_io_channels
+        BRANCH_IF TOK_COMMA, @arg2
+        RETURN
+@arg2:
+        CALL pvm_expression
+.endif
         BRANCH_IF TOK_COMMA, pvm_expression
 @done:
         RETURN

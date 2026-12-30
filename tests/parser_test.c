@@ -100,6 +100,10 @@ void test_pvm_statement(void) {
     const char list_line_data_1[] = { TOK_LIST };
     const char list_line_data_2[] = { TOK_LIST, TOK_NUM, '1', '0', '0' | EOT };
     const char list_line_data_3[] = { TOK_LIST, TOK_NUM, '1', '0', '0' | EOT, TOK_COMMA, TOK_NUM, '5', '0', '0' | EOT };
+    const char list_line_data_4[] = { TOK_LIST, TOK_STRING, 4, 'F', 'I', 'L', 'E', '"' | EOT };
+    const char list_line_data_5[] = { TOK_LIST, TOK_STRING, 4, 'F', 'I', 'L', 'E', '"' | EOT, TOK_COMMA, TOK_NUM, '1', '0' | EOT };
+    const char list_line_data_6[] = { TOK_LIST, TOK_STRING, 4, 'F', 'I', 'L', 'E', '"' | EOT, TOK_COMMA, TOK_NUM, '1', '0' | EOT, TOK_COMMA, TOK_NUM, '5', '0' | EOT };
+    const char list_line_data_7[] = { TOK_LIST, TOK_NAME, 'F', '$' | EOT, TOK_COMMA, TOK_NUM, '1', '0' | EOT, TOK_COMMA, TOK_NUM, '5', '0' | EOT };
     const char data_line_data_1[] = { TOK_DATA, 'H', 'E', 'L', 'L', 'O', ',', '\"', 'X', ',', 'Y', '\"', ',', '5' };
     const char rem_line_data_1[] = { TOK_REM, 'T', 'H', 'I', 'S', ' ', 'I', 'S', ' ', 'A', ' ', 'R', 'E', 'M' };
     const char err_line_data_1[] = { TOK_ERR, 'R', 'A', 'W', ' ', ':', ' ', '1', '+', '(' };
@@ -150,6 +154,16 @@ void test_pvm_statement(void) {
     call_parse_pvm("LIST", pvm_statement, list_line_data_1, sizeof list_line_data_1, __LINE__);
     call_parse_pvm("LIST 100", pvm_statement, list_line_data_2, sizeof list_line_data_2, __LINE__);
     call_parse_pvm("LIST 100,500", pvm_statement, list_line_data_3, sizeof list_line_data_3, __LINE__);
+    call_parse_pvm("LIST \"FILE\"", pvm_statement, list_line_data_4, sizeof list_line_data_4, __LINE__);
+    call_parse_pvm("LIST \"FILE\",10", pvm_statement, list_line_data_5, sizeof list_line_data_5, __LINE__);
+    call_parse_pvm("LIST \"FILE\",10,50", pvm_statement, list_line_data_6, sizeof list_line_data_6, __LINE__);
+    call_parse_pvm("LIST F$,10,50", pvm_statement, list_line_data_7, sizeof list_line_data_7, __LINE__);
+
+    // LIST syntax rejections
+    strcpy(buffer, "LIST #1");
+    ASSERT_EQ(try_parse_line(), ERR_SYNTAX_ERROR);
+    strcpy(buffer, "LIST \"FILE\",10,20,30");
+    ASSERT_EQ(try_parse_line(), ERR_SYNTAX_ERROR);
 
     // DATA, REM & ERR
     call_parse_pvm("DATA HELLO,\"X,Y\",5", pvm_statement, data_line_data_1, sizeof data_line_data_1, __LINE__);

@@ -25,6 +25,56 @@ exec_list:
         sta     prev_line_number+1
         jsr     peek_byte               ; Look to see if there are arguments
         beq     @next_line              ; Nothing after LIST, just go
+.ifdef enable_io_channels
+        jsr     evaluate_expression     ; Evaluate first arg (filename$ or start line)
+        bne     @filename               ; Non-zero expr_type means string filename
+        jsr     @set_start_line         ; Numeric arg 1: set start line
+        jsr     @parse_end_line         ; Optional numeric arg 2: set end line
+        jsr     peek_byte               ; Reject 3rd arg when no filename was given
+        bne     @syntax_err
+        beq     @next_line              ; Unconditional: Z=1
+
+@filename:
+        jsr     push_pending            ; Preserve filename string while evaluating line range
+        lda     #$FF
+        sta     line_number             ; Restore max line number (string alloc borrows line_number)
+        sta     line_number+1
+        jsr     peek_byte               ; Optional start line after filename?
+        beq     @open_file
+        inc     line_pos                ; Skip ','
+        jsr     @eval_start_line        ; Evaluate numeric start line and find it
+        jsr     @parse_end_line         ; Optional numeric end line
+
+@open_file:
+        jsr     pop_string_s0           ; Restore filename into S0 (length in (BC))
+        jsr     list_open               ; Open destination file on channel 7
+        bcc     @next_line
+        jmp     raise_io_error
+
+@eval_start_line:
+        jsr     evaluate_expression
+        bne     @type_err               ; Start line must be numeric
+@set_start_line:
+        jsr     truncate_fp_to_int      ; Line number in AX
+        jmp     find_line               ; Stores start line in line_number and sets next_line_ptr
+
+@parse_end_line:
+        jsr     peek_byte               ; Another argument?
+        beq     @parse_done
+        inc     line_pos                ; Skip ','
+        jsr     evaluate_expression
+        bne     @type_err               ; End line must be numeric
+        jsr     truncate_fp_to_int
+        stax    line_number             ; Save ending line number
+@parse_done:
+        rts
+
+@type_err:
+        jmp     raise_type_mismatch
+
+@syntax_err:
+        jmp     raise_syntax_error
+.else
         jsr     get_line_number         ; Go get start line number
         jsr     find_line               ; Stores the line number in line_number
         jsr     peek_byte               ; Anything else?
@@ -32,6 +82,7 @@ exec_list:
         inc     line_pos                ; There's another arg, so skip over the ','
         jsr     get_line_number         ; Save the ending line number in line_number
         stax    line_number
+.endif
 
 @next_line:
         jsr     compare_next_line_to_target ; Verify we haven't crossed the ending line number
@@ -63,6 +114,13 @@ exec_list:
         bne     @next_line              ; Unconditional: advance_next_line_ptr leaves Y=3 (Z=0)
 
 @done:
+.ifdef enable_io_channels
+        jsr     list_close              ; Close list file if opened, restoring channel 0
+        bcc     @close_ok
+        jmp     raise_io_error
+
+@close_ok:
+.endif
         plsta   next_line_pos
         plstaa  next_line_ptr
         rts
