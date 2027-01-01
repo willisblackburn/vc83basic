@@ -4,13 +4,15 @@
 
 .segment "BSS"
 default_channel: .res 1
+load_device:     .res 1
+list_file_open:  .res 1
 .segment "CODE"
 
 ; ===========================================================================
 ; is_channel_0_other
 ;
-; Checks if channel 0 is open to a non-console device (e.g. H: or a file).
-; Returns carry set if open to other device, carry clear if closed or open to C:.
+; Checks if channel 0 is open to a non-console device (e.g. U: or a file).
+; Returns carry set if open to other device, carry clear if closed or open to T:.
 ; ===========================================================================
 is_channel_0_other:
         lda     $0200                   ; IOCB 0 device byte
@@ -19,12 +21,32 @@ is_channel_0_other:
         lsr                             ; Index * 4
         tax
         lda     $0300, x                ; Device letter in Device Table
-        cmp     #'C'
-        beq     @not_other              ; Open to C:: return carry clear
+        cmp     #'T'
+        beq     @not_other              ; Open to T:: return carry clear
         sec                             ; Carry set: open to other device
         rts
 @not_other:
         clc
+        rts
+
+; ===========================================================================
+; ensure_console_visible
+;
+; Checks if channel 0 is open to T: (carry clear) or another device (carry
+; set). When open to T:, enables VCGA Layer 2 in tilemap mode if hidden.
+; Preserves carry flag of is_channel_0_other on return.
+; ===========================================================================
+ensure_console_visible:
+        jsr     is_channel_0_other      ; Check if channel 0 is open to other device
+        bcs     @done                   ; Leave alone if open to other device (e.g., U:)
+        mva     #$B0, BANK_SELECT_D     ; Select VCGA register bank
+        lda     $D04C                   ; VCGA_L2_MODE
+        bne     @already_visible        ; Skip enabling if layer 2 is already active
+        mva     #3, $D04C               ; Tilemap mode for layer 2
+@already_visible:
+        mva     #$E0, BANK_SELECT_D     ; Restore standard bank
+        clc
+@done:
         rts
 
 ; ===========================================================================
@@ -35,6 +57,9 @@ is_channel_0_other:
 ; Returns carry clear to display READY, carry set to suppress READY.
 ; ===========================================================================
 enable_console:
+        pha                             ; Preserve program_state across list_close
+        jsr     list_close              ; Close channel 7 if interrupted during LIST "file"
+        pla
         cmp     #ERR_STOPPED + 1        ; Check if stopped (STOP/Ctrl-C) or normal termination (PS_READY)
         bcc     @check_suppress         ; Suppress READY / STOPPED if <= ERR_STOPPED
         lda     default_channel         ; Error occurred; check if SOURCE is active
@@ -53,37 +78,49 @@ enable_console:
         ; 1. Check if channel 0 is closed
         lda     $0200                   ; Check IOCB 0 device byte
         bmi     @check_c                ; If open (bit 7 set) then check device
-        ; Channel 0 closed: re-open C: via GRMODE 0
-        lda     #0                      ; Re-open C: in default text mode 0
+        ; Channel 0 closed: re-open T: via GRMODE 0
+        lda     #0                      ; Re-open T: in default text mode 0
         tax
         jsr     exec_grmode
         clc                             ; Carry clear to display READY prompt
         rts
 
 @check_c:
-        ; 2. Channel 0 is open; check if it's C:
-        jsr     is_channel_0_other      ; Check if channel 0 is open to other device
-        bcs     @done                   ; Leave alone if open to other device (e.g., H:)
-
-        ; Channel 0 is open to C:; make sure Layer 2 is visible if hidden
-        lda     #$B0                    ; Select VCGA register bank
-        sta     BANK_SELECT_D
-        lda     $D04C                   ; VCGA_L2_MODE
-        bne     @already_visible        ; Skip enabling if layer 2 is already active
-        lda     #3                      ; Tilemap mode for layer 2
-        sta     $D04C
-@already_visible:
-        lda     #$E0                    ; Restore standard bank
-        sta     BANK_SELECT_D
+        ; 2. Channel 0 is open; check if it's T: and ensure Layer 2 is visible
+        jsr     ensure_console_visible
+        bcs     @done                   ; Leave alone if open to other device (e.g., U:)
+        jsr     console_move_bottom     ; Move cursor to bottom_line before READY/ERR
 
 @done:
         clc                             ; Carry clear to display prompt
+        rts
+
+; ===========================================================================
+; console_move_bottom
+;
+; Moves T: cursor to bottom_line (XIO_MOVE arg4=$FF) when channel 0 is open
+; to T: and the active BASIC channel is 0.
+; ===========================================================================
+console_move_bottom:
+        lda     channel                 ; Check active channel (bits 2:0)
+        and     #$07
+        bne     @done                   ; Explicit non-zero channel: leave cursor alone
+        lda     IOCB0_DEVICE            ; Is channel 0 open?
+        bpl     @done                   ; Bit 7 clear: closed
+        jsr     is_channel_0_other      ; Is channel 0 open to non-T: device?
+        bcs     @done                   ; Yes: leave alone
+        mva     #XIO_MOVE, arg1
+        mva     #$FF, arg4              ; $FF = bottom_line
+        lda     #0                      ; Channel 0
+        jsr     API_XIO
+@done:
         rts
 
 ; Reset handler. Closes all open channels (1..7), installs the keyboard
 ; break interrupt handler, and registers the NMI warm-start entry point.
 on_reset:
         stz     default_channel         ; Clear redirected channel on reset
+        stz     list_file_open          ; Clear list file flag on reset
         ldx     #7
 @loop:
         phx
@@ -106,6 +143,8 @@ on_reset:
 
 ; Warm-start entry point invoked by OS NMI handler on Ctrl+Alt+Backspace.
 warm_start:
+        mva     #$0A, BANK_SELECT_A     ; Restore $A000-$AFFF native RAM mapping
+        mva     #$0B, BANK_SELECT_B     ; Restore $B000-$BFFF native RAM mapping
         ldy     #3                      ; Verify 4-byte "VBAS" header in RAM
 @check_vbas:
         lda     __BSS_RUN__ + __BSS_SIZE__,y
@@ -118,6 +157,7 @@ warm_start:
         mva     #PRIMARY_STACK_SIZE, stack_pos ; Reset primary stack
         sta     reset_stack_pos
         stz     resume_line_ptr+1       ; Disable CONT
+        stz     parse_catch_sp          ; Clear try_parse_line catch frame
         jsr     on_reset                ; Re-initialize channels and IRQ
         jmp     raise_ps_ready          ; Return to READY prompt
 
@@ -237,19 +277,8 @@ readline:
         rts
 
 @read_console_0:
-        ; Reading from console channel 0. If open to C:, ensure Layer 2 visible
-        jsr     is_channel_0_other      ; Check if channel 0 is open to other device
-        bcs     @do_read_0
-        lda     #$B0                    ; Select VCGA register bank
-        sta     BANK_SELECT_D
-        lda     $D04C                   ; VCGA_L2_MODE
-        bne     @already_visible        ; Skip enabling if layer 2 is already active
-        lda     #3                      ; Tilemap mode for layer 2
-        sta     $D04C
-@already_visible:
-        lda     #$E0                    ; Restore standard bank
-        sta     BANK_SELECT_D
-
+        ; Reading from console channel 0. If open to T:, ensure Layer 2 visible
+        jsr     ensure_console_visible
 @do_read_0:
         lda     #0
         bra     @do_read
@@ -307,26 +336,10 @@ readline:
         rts
 
 ; Saves program memory to file.
-; S0 = filename string, length in (BC)
+; src_ptr = filename string, A = length
 save:
-        ; Check if Channel 7 is open by inspecting IOCB 7 ($02E0)
-        lda     $02E0
-        bpl     @channel_available
-        sec
-        rts
-@channel_available:
-        ; Open file on channel 7 for write
-        ldy     #0
-        lda     (BC), y                 ; String length
-        sta     path_len
-        lda     S0
-        sta     path_ptr
-        lda     S0+1
-        sta     path_ptr+1
-        lda     #OPEN_CREATE            ; 1
-        sta     arg1
-        lda     #7
-        jsr     API_OPEN
+        ldx     #OPEN_CREATE            ; 1
+        jsr     open_channel_7
         bcc     @open_ok
         rts
 @open_ok:
@@ -356,29 +369,40 @@ save:
         rts
 
 ; Loads program memory from file.
-; S0 = filename string, length in (BC)
+; src_ptr = filename string, A = length, BC = string header
 load:
-        ; Check if Channel 7 is open
-        lda     $02E0
-        bpl     @channel_available
-        sec
-        rts
-@channel_available:
-        ; Open file on channel 7 for read
-        ldy     #0
-        lda     (BC), y
-        sta     path_len
-        lda     S0
-        sta     path_ptr
-        lda     S0+1
-        sta     path_ptr+1
-        lda     #OPEN_READ              ; 0
-        sta     arg1
-        lda     #7
-        jsr     API_OPEN
+        ldx     #OPEN_READ              ; 0
+        jsr     open_channel_7
         bcc     @open_ok
         rts
 @open_ok:
+        ; Record resolved uppercase device letter if path had explicit ':' in first 3 chars
+        stz     load_device
+        ldy     #0
+        lda     (BC), y                 ; Original filename length
+        cmp     #3
+        bcc     @scan_colon_limit
+        lda     #3
+@scan_colon_limit:
+        tax                             ; X = min(len, 3)
+        beq     @no_explicit_dev
+@scan_colon:
+        lda     (src_ptr), y
+        cmp     #':'
+        beq     @has_explicit_dev
+        iny
+        dex
+        bne     @scan_colon
+        bra     @no_explicit_dev
+@has_explicit_dev:
+        lda     $02E0                   ; IOCB 7 device byte: bits 6:3 = dev_idx << 3
+        and     #$78
+        lsr                             ; Device table byte offset (dev_idx * 4)
+        tax
+        lda     $0300, x                ; Resolved uppercase DeviceEntry::letter
+        sta     load_device
+@no_explicit_dev:
+
         ; Read into (__BSS_RUN__ + __BSS_SIZE__) up to (himem_ptr - start)
         sec
         lda     himem_ptr
@@ -437,6 +461,14 @@ load:
         adc     #>(__BSS_RUN__ + __BSS_SIZE__)
         sta     variable_name_table_ptr+1
 
+        ; Update DEFAULT_DEVICE if LOAD specified an explicit device prefix
+        lda     load_device
+        beq     @keep_default_dev
+        cmp     DEFAULT_DEVICE
+        beq     @keep_default_dev
+        sta     DEFAULT_DEVICE
+@keep_default_dev:
+
         jsr     reset_program
         clc
         rts
@@ -444,4 +476,33 @@ load:
 @load_format_err:
         jsr     initialize_program
         sec
+        rts
+
+; Opens channel 7 for writing a program listing to file.
+; src_ptr = filename string, A = length
+; Returns carry clear on success, carry set on error.
+list_open:
+        ldx     #OPEN_CREATE            ; Create / overwrite
+        jsr     reopen_channel_7        ; Close ch7 if open, set channel = 7, open path
+        bcc     @open_ok
+        stz     channel                 ; Restore console channel on open failure
+        rts
+
+@open_ok:
+        mva     #1, list_file_open
+        clc
+        rts
+
+; Closes channel 7 if opened by list_open, restoring channel 0.
+; Returns carry clear on success (or if not open), carry set on error.
+list_close:
+        lda     list_file_open
+        beq     @not_open
+        stz     list_file_open
+        stz     channel
+        lda     #7
+        jmp     API_CLOSE
+
+@not_open:
+        clc
         rts

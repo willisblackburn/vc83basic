@@ -162,6 +162,29 @@ void test_lookup_name(void) {
     lookup_name(name_table, 10);
     ASSERT_NE(err, 0);
     ASSERT_EQ(name_ptr, name_table + 6 + 8 + 13 + 7);
+
+    // Verify lookup_name works for indices >= 128 (previously failed due to signed BPL)
+    {
+        static char large_table[135 * 2 + 1];
+        int i;
+        for (i = 0; i < 135; ++i) {
+            large_table[i * 2] = 2;
+            large_table[i * 2 + 1] = ('A' + (i % 26)) | EOT;
+        }
+        large_table[135 * 2] = 0;
+
+        lookup_name(large_table, 128);
+        ASSERT_EQ(err, 0);
+        ASSERT_EQ(name_ptr, large_table + 128 * 2 + 1);
+
+        lookup_name(large_table, 130);
+        ASSERT_EQ(err, 0);
+        ASSERT_EQ(name_ptr, large_table + 130 * 2 + 1);
+
+        lookup_name(large_table, 134);
+        ASSERT_EQ(err, 0);
+        ASSERT_EQ(name_ptr, large_table + 134 * 2 + 1);
+    }
 }
 
 void test_add_variable(void) {

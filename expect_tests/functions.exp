@@ -13,6 +13,54 @@ PRINT ASC("A")
 65
 }
 
+test {
+PRINT ASC("ABC",3)
+} {
+67
+}
+
+test {
+PRINT ASC("ABC",0)
+} {
+ERR: RANGE
+}
+
+test {
+PRINT ASC("ABC",4)
+} {
+ERR: RANGE
+}
+
+test {
+PRINT ASC("")
+} {
+ERR: RANGE
+}
+
+test {
+PRINT ASC(123)
+} {
+ERR: TYPE?
+}
+
+test {
+PRINT ASC("A","1")
+} {
+ERR: TYPE?
+}
+
+test {
+PRINT ASC()
+} {
+ERR: SYNTAX
+}
+
+test {
+PRINT ASC("A",1,2)
+} {
+ERR: SYNTAX
+}
+
 # CHR$
 
 test {

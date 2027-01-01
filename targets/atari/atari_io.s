@@ -6,6 +6,7 @@
 
 open_mode:      .res 1
 k_get_vec:      .res 2
+list_file_open: .res 1
 
 .code
 
@@ -24,9 +25,9 @@ get_iocb_index:
         pla
         rts
 
-; Copies string currently described in S0 (length in BC) to buffer with a $9B (EOL) terminator.
+; Copies string currently described in src_ptr (length in BC) to buffer with a $9B (EOL) terminator.
 
-copy_s0_to_buffer_eol:
+copy_src_to_buffer_eol:
         ldy     #0
         lda     (BC),y                  ; Length byte
         tay
@@ -34,7 +35,7 @@ copy_s0_to_buffer_eol:
         tax                             ; Length in X
         ldy     #0
 @loop:
-        lda     (S0),y
+        lda     (src_ptr),y
         sta     buffer,y
         iny
         dex
@@ -47,6 +48,7 @@ copy_s0_to_buffer_eol:
 ; Reset handler. Closes all open channels (IOCBs 1..7).
 
 on_reset:
+        mva     #0, list_file_open
         ldx     #$70
 @close_loop:
         lda     #12                     ; CLOSE
@@ -61,6 +63,7 @@ on_reset:
         rts
 
 enable_console:
+        jsr     list_close              ; Close IOCB 7 if interrupted by error or break
         clc                             ; Carry clear to display READY prompt
         rts
 
@@ -199,10 +202,10 @@ tab:
         rts
 
 ; Saves program memory to file via CIO.
-; S0 = filename string
+; src_ptr = filename string
 
 save:
-        jsr     copy_s0_to_buffer_eol
+        jsr     copy_src_to_buffer_eol
         ldx     #$70                    ; Use IOCB 7
         lda     #<buffer
         sta     ICBAL,x
@@ -250,10 +253,10 @@ save:
         rts
 
 ; Loads program memory from file via CIO.
-; S0 = filename string
+; src_ptr = filename string
 
 load:
-        jsr     copy_s0_to_buffer_eol
+        jsr     copy_src_to_buffer_eol
         ldx     #$70                    ; Use IOCB 7
         lda     #<buffer
         sta     ICBAL,x
@@ -338,5 +341,57 @@ load:
         jsr     CIOV
 @err:
         sec
+        rts
+
+; Opens IOCB 7 for writing a program listing to file via CIO.
+; src_ptr = filename string, length in (BC)
+; Returns carry clear on success, carry set on error.
+
+list_open:
+        ldx     #$70                    ; Unconditionally close IOCB 7 before reusing
+        lda     #12                     ; CLOSE
+        sta     ICCOM,x
+        jsr     CIOV
+        jsr     copy_src_to_buffer_eol
+        ldx     #$70                    ; IOCB 7
+        lda     #<buffer
+        sta     ICBAL,x
+        lda     #>buffer
+        sta     ICBAH,x
+        lda     #8                      ; Mode 8 (Write)
+        sta     ICAX1,x
+        lda     #0
+        sta     ICAX2,x
+        lda     #3                      ; OPEN
+        sta     ICCOM,x
+        jsr     CIOV
+        cpy     #128
+        bcs     @err
+        mva     #7, channel
+        mva     #1, list_file_open
+        clc
+        rts
+
+@err:
+        sec
+        rts
+
+; Closes IOCB 7 if opened by list_open, restoring channel 0.
+; Returns carry clear on success (or if not open), carry set on error.
+
+list_close:
+        lda     list_file_open
+        beq     @not_open
+        mva     #0, list_file_open
+        sta     channel
+        ldx     #$70                    ; IOCB 7
+        lda     #12                     ; CLOSE
+        sta     ICCOM,x
+        jsr     CIOV
+        cpy     #128
+        rts
+
+@not_open:
+        clc
         rts
 

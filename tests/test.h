@@ -14,12 +14,12 @@
 #include <stdlib.h>
 
 #define enable_io_channels 1
-#define enable_trig_functions 1
 
 #include "../src/constants.h"
 
-#define TOK_BYE   0x62
-#define TOK_VER_S 0x9A
+#define TOK_OPEN  0x80
+#define TOK_BYE   0x82
+#define TOK_VER_S 0x83
 
 // Types
 // These are not the actual types used by the interpeter! They are C structs that mirror the structures used in
@@ -83,6 +83,7 @@ extern int S1;
 
 extern char buffer[];
 extern Line line_buffer;
+extern char channel_fds[];
 
 extern const char pvm_line[];
 extern const char pvm_statement[];
@@ -141,7 +142,9 @@ char next_token(void);
 
 // list.s
 void list_line(void);
+void list_line_no_num(void);
 void list_statement(void);
+void exec_list(void);
 
 // name.s
 char find_name(/* AX */ const char* name_table_ptr);
@@ -157,7 +160,9 @@ void clear_memory(/* AX */ void* ptr, /* Y */ char size);
 
 // parser.s
 void parse_line(void);
+unsigned char try_parse_line(void);
 void parse_pvm(const char *start);
+int match_token(unsigned char opcode);
 
 // program.s
 void initialize_target(void);
@@ -166,12 +171,14 @@ void reset_next_line_ptr(void);
 void find_line(/* AX */ int line_number);
 void advance_next_line_ptr(void);
 void insert_or_update_line(void);
+void insert_line_at(void);
 void grow(/* Y */ void* ptr, /* AX */ size_t size);
 void shrink(/* Y */ void* ptr, /* AX */ size_t size);
 
 // string.s
-char load_s0(/* AY */ const String* value);
-char load_s1(/* AY */ const String* value);
+char deref_s0_src(void);
+char deref_src(/* AY */ const String* value);
+char deref_dst(/* AY */ const String* value);
 void read_string(/* AX */ const char* ptr, /* Y */ char pos);
 const String* string_alloc(/* A */ char length);
 void compact(void);

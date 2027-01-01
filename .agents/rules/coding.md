@@ -39,7 +39,7 @@ Specifically, NEVER:
 
 ## Optimize for Space
 
-Memory is precious: the core interpreter needs to fit into just 8K; with platform-specific extensions the total size can go up to 10K, 12K, or 16K, depending on the platform. The apple2 (not apple2_lc) binary must fit into 8K. The code size limitation means that we may sometimes have to select algorithms that are most space-efficient, even if they are slower. The `make` process will report the code size of each binary.
+Memory is precious: the `apple2_lc` binary must fit into the 10K (`$2800` bytes) Language Card region at `$D000`–`$F7FF`; other platforms have budgets of 10K, 12K, or 16K depending on the target. The code size limitation means that we may sometimes have to select algorithms that are most space-efficient, even if they are slower. The `make` process will report the code size of each binary.
 
 ## Testing
 

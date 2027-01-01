@@ -22,7 +22,7 @@ exec_open:
         tsx
         sta     $101,x                  ; Replace default mode on stack
 @no_mode:
-        jsr     pop_string_s0           ; Pop filename into S0 (checks string type)
+        jsr     pop_string_src          ; Pop filename into src_ptr (checks string type)
         pla                             ; Mode in A
         sta     open_flags
         lda     channel
@@ -32,7 +32,7 @@ exec_open:
         cmp     #$FF
         bne     @raise_io_error         ; Already open -> fail
 
-        jsr     copy_s0_to_buffer_nul
+        jsr     copy_src_to_buffer_nul
         ldax    #buffer
         jsr     pushax                  ; Push filename pointer
         lda     open_flags

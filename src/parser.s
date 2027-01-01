@@ -19,22 +19,33 @@
 ; We assume that RETURN is the first of a list of unparameterized opcodes in the range $F0-$FF.
 .assert PVM_RETURN = $F0, error
 
-parse_line:
+; Non-raising wrapper around parse_line.
+; Returns carry clear on success, or carry set with error code in A on parse error.
+
+try_parse_line:
+        tsx
+        stx     parse_catch_sp          ; Save caller stack pointer for on_raise unwind
+        jsr     parse_line
         lda     #0
-        sta     buffer_pos                      ; Initialize the read pointer
+        sta     parse_catch_sp          ; Clear catch frame on normal return
+        clc
+        rts
+
+parse_line:
+        lda     #$FF                    ; Default line number to -1 ($FFFF) on omission or error
+        sta     line_buffer+Line::number
+        sta     line_buffer+Line::number+1
+        lda     #0
+        sta     buffer_pos              ; Initialize the read pointer
         tay
         mva     #.sizeof(Line) + 1, line_pos    ; Initialize write pointer (leave room for statement length byte)
-        mvax    #buffer, read_ptr               ; Set up read_ptr so parsing primitives work
-        jsr     string_to_fp_2                  ; Parse line number
+        mvax    #buffer, read_ptr       ; Set up read_ptr so parsing primitives work
+        jsr     string_to_fp_2          ; Parse line number
         sty     buffer_pos              ; Initialize buffer_pos to wherever the number ended
-        bcs     @no_line_number         ; Line number was provided so store it
+        bcs     @no_line_number         ; No line number; keep -1 ($FFFF)
         jsr     truncate_fp_to_int      ; Truncate line number to integer
-        bcc     @store_line_number
-@no_line_number:
-        lda     #$FF                    ; Otherwise store -1 ($FFFF) instead
-        tax
-@store_line_number:
         stax    line_buffer+Line::number
+@no_line_number:
         ldy     buffer_pos
         jsr     skip_whitespace         ; Detect a blank line; returns non-blank character in A, may be zero
         sty     buffer_pos
@@ -240,8 +251,11 @@ calculate_address_10:
 ; PVM macros
 
 .macro MATCH t
-        .assert t < $C0, error, "Can only match tokens not opcodes"
-        .byte t    
+        .if t < $C0
+        .byte t
+        .else
+        .byte PVM_MATCH_RANGE, t
+        .endif
 .endmacro
 
 .macro MATCH_RANGE min_token, count
@@ -312,6 +326,7 @@ pvm_statement:
         BRANCH_IF TOK_DIM, pvm_read
         BRANCH_IF TOK_DATA, pvm_data
         BRANCH_IF TOK_REM, pvm_rem
+        BRANCH_IF TOK_ERR, pvm_rem
         BRANCH_IF TOK_RESTORE, pvm_restore
         BRANCH_IF_RANGE TOK_RUN, 8, @done       ; Any other no-arg statement (RUN..POP, $52..$59)
         BRANCH_IF TOK_GET, pvm_get
@@ -419,6 +434,12 @@ pvm_list:
         GUARD TOK_COLON
         GUARD TOK_EOL
         CALL pvm_expression
+.ifdef enable_io_channels
+        BRANCH_IF TOK_COMMA, @arg2
+        RETURN
+@arg2:
+        CALL pvm_expression
+.endif
         BRANCH_IF TOK_COMMA, pvm_expression
 @done:
         RETURN
@@ -436,7 +457,7 @@ pvm_rem:
 
 pvm_expression:
         CALL pvm_primary_expression
-        BRANCH_IF_RANGE TOK_ADD, 14, pvm_expression
+        BRANCH_IF_RANGE TOK_ADD, 16, pvm_expression
         RETURN
 
 pvm_primary_expression:
@@ -444,17 +465,23 @@ pvm_primary_expression:
         BRANCH_IF_RANGE TOK_ADD, 2, pvm_primary_expression  ; Unary + and -
         BRANCH_IF TOK_NOT, pvm_primary_expression   ; Unary NOT
         BRANCH_IF TOK_NAME, pvm_optional_array
-        BRANCH_IF_RANGE TOK_LEN, 15, pvm_fun_1      ; 1-arg functions ($80..$8E: LEN..RND)
-        BRANCH_IF_RANGE TOK_LEFT_S, 3, pvm_fun_2    ; 2-arg functions ($8F..$91: LEFT$, RIGHT$, USR)
-        BRANCH_IF TOK_MID_S, pvm_fun_3              ; 3-arg function ($92: MID$)
-        BRANCH_IF_RANGE TOK_FRE, 2, pvm_fun_0       ; 0-arg functions ($93..$94: FRE, INKEY$)
-.ifdef enable_trig_functions
-        BRANCH_IF_RANGE TOK_SIN, 4, pvm_fun_1       ; 1-arg functions ($95..$98: SIN..ATN)
-.endif
+        BRANCH_IF TOK_ASC, pvm_fun_1_to_2           ; 1- or 2-arg function ($62: ASC)
+        BRANCH_IF_RANGE TOK_LEN, 15, pvm_fun_1      ; 1-arg functions ($5F..$6D: LEN..RND)
+        BRANCH_IF_RANGE TOK_LEFT_S, 3, pvm_fun_2    ; 2-arg functions ($6E..$70: LEFT$, RIGHT$, USR)
+        BRANCH_IF TOK_MID_S, pvm_fun_3              ; 3-arg function ($71: MID$)
+        BRANCH_IF_RANGE TOK_FRE, 2, pvm_fun_0       ; 0-arg functions ($72..$73: FRE, INKEY$)
+        BRANCH_IF_RANGE TOK_SIN, 4, pvm_fun_1       ; 1-arg functions ($74..$77: SIN..ATN)
         invoke_if_defined extension_pvm_functions
         BRANCH_IF TOK_NUM, @done
         MATCH TOK_STRING
 @done:
+        RETURN
+
+pvm_fun_1_to_2:
+        MATCH TOK_LPAREN
+        CALL pvm_expression
+        BRANCH_IF TOK_COMMA, pvm_subexpression
+        MATCH TOK_RPAREN
         RETURN
 
 pvm_fun_1:
@@ -507,3 +534,5 @@ pvm_arg_list:
         RETURN
 
         invoke_if_defined extension_pvm_code
+
+.code

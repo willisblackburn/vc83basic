@@ -42,9 +42,7 @@ fp_string_max:  .byte $00, $28, $6B, $6E, 157       ; 10^9     (1,000,000,000)
 fp_string_min:  .byte $00, $20, $BC, $3E, 154       ; 10^8     (100,000,000)
 fp_log_2:       .byte $F8, $17, $72, $31, 127
 fp_sqrt_2:      .byte $34, $F3, $04, $35, 128
-.ifdef enable_trig_functions
 fp_pi:          .byte $81, $CF, $0F, $49, 129
-.endif
 
 ; Loads a new Float value from memory into FP0 or FP1.
 ; AY = a pointer to the value to load
@@ -404,10 +402,8 @@ truncate_fp_to_int32:
 ; Rounds the floating point value in FP0 to an integer.
 ; Performs a "round half up" operation: values are incremented by 0.5 and then truncated (floored).
 round:
-        lday    #fp_one                 ; Load 1.0 into FP1
-        jsr     load_fp1
-        dec     FP1e                    ; Divide by 2 to get 0.5
-        jsr     fadd_2                  ; Add 0.5 to the value in FP0
+        lday    #fp_one                 ; Load 1.0 into FP1 and add 0.5 to FP0
+        jsr     fadd_half_fp1
 
 ; Fall through
 
@@ -446,8 +442,7 @@ fp_to_string:
         lda     FP0s                    ; Check for negative value
         bpl     @positive               ; Nope
         lda     #'-'                    ; Minus sign
-        sta     buffer,x
-        inx
+        jsr     fp_append_buffer
 
 ; Handle 0 as a special case.
 ; The number is 0 if the significand is zero regardless of exponent.
@@ -458,8 +453,7 @@ fp_to_string:
         lda     FP0e                    ; Test if FP0 is zero
         bne     @not_zero
         lda     #'0'
-        sta     buffer,x
-        inx
+        jsr     fp_append_buffer
         jmp     finalize_buffer_string
 
 @not_zero:
@@ -511,8 +505,7 @@ fp_to_string:
         mva     E, D                    ; Output E digits later
 @decimal:
         lda     #'.'                    ; Output decimal point
-        sta     buffer,x
-        inx
+        jsr     fp_append_buffer
         jsr     output_y_zeros          ; Output (possibly zero) leading zeros
         ldy     D
         jsr     output_y_digits
@@ -523,8 +516,7 @@ fp_to_string:
         tay
         iny                             ; +1 to complete negation; will output this many 0s after the decimal point
         lda     #'0'                    ; Output '0' before decimal
-        sta     buffer,x
-        inx
+        jsr     fp_append_buffer
         jmp     @decimal
 
 @whole:
@@ -539,13 +531,11 @@ fp_to_string:
         dey                             ; Minus one for the first digit
         beq     @skip_decimal           ; If no digits after decimal, skip the decimal
         lda     #'.'                    ; Output decimal point
-        sta     buffer,x
-        inx
+        jsr     fp_append_buffer
 @skip_decimal:
         jsr     output_y_digits
         lda     #'E'                    ; Exponent
-        sta     buffer,x
-        inx
+        jsr     fp_append_buffer
 
 ; Print the exponent value.
 ; We could just suffix the number with "E" followed by the negated E value.
@@ -558,8 +548,7 @@ fp_to_string:
         bpl     @positive_e
         tay                             ; Stash exponent value in Y
         lda     #'-'
-        sta     buffer,x
-        inx
+        jsr     fp_append_buffer
         dey                             ; We're going to negate so decrement E while it's still stashed in Y
         tya                             ; Get exponent value back from Y
         eor     #$FF                    ; Complete negation
@@ -633,9 +622,8 @@ output_y_digits:
         dey                             ; Pre-decrement digit count
         bmi     @done                   ; If it's gone negative then return
         pla
-        sta     buffer,x
-        inx
-        bne     @output_digit           ; Unconditional
+        jsr     fp_append_buffer
+        bne     @output_digit           ; Unconditional: X > 0 after inx
 
 @done:
         ldphaa  BC                      ; Restore return addresss
@@ -650,10 +638,17 @@ output_y_zeros:
 @output_zero:
         dey
         bmi     @done
+        jsr     fp_append_buffer
+        bne     @output_zero            ; Unconditional: X > 0 after inx
+@done:
+        rts
+
+; Appends A to buffer at X and advances X.
+; Y SAFE, BC SAFE, DE SAFE
+
+fp_append_buffer:
         sta     buffer,x
         inx
-        bne     @output_zero            ; Unconditional
-@done:
         rts
 
 ; Converts a string from the buffer into an FP number in FP0.
@@ -1018,8 +1013,8 @@ fadd_2:
         ldx     #0
         jsr     shift_right             ; FP0 exponent is less; shift FP0 right to align binary points
         lda     FP1e
-        sta     FP0e                    ; Once aligned, FP0 exponent is same as FP1
-        jmp     @equal_exponents
+        sta     FP0e                    ; Once aligned, FP0 exponent is same as FP1 (> 0)
+        bne     @equal_exponents        ; Unconditional: FP1e > FP0e >= 0
 
 @shift_fp1:
         cmp     #<(-39)
@@ -1038,7 +1033,7 @@ fadd_2:
         lda     FP0s
         cmp     FP1s                    ; Compare signs
         beq     @equal_signs            ; Signs are the same
-        lda     FP0s                    ; Check the FP0 sign
+        tax                             ; Check the FP0 sign (A still holds FP0s)
         bmi     @fp0_negative           ; FP0 is already the negative one
         jsr     swap_fp0_fp1            ; FP1 was negative, but swap them so now FP0 is negative
 @fp0_negative:
@@ -1398,6 +1393,14 @@ fp_log_coefficients:
 ; log(sqrt(2)) (which is log(2)/2) to the result.
 ; Then we just add that to the natural log of the exponential part that we calculated earlier.
 
+; Loads the float at AY into FP1, halves it (decrements FP1e), and adds it to FP0.
+; DE SAFE
+
+fadd_half_fp1:
+        jsr     load_fp1
+        dec     FP1e
+        jmp     fadd_2
+
 flog:
         lday    #flog_x                 ; Store the original argument
         jsr     store_fp0
@@ -1440,9 +1443,7 @@ flog:
         lday    #flog_k                 ; Add in the log of the exponent
         jsr     fadd
         lday    #fp_log_2               ; Since we divided original number by sqrt(2), have to add log(sqrt(2))
-        jsr     load_fp1                ; Load log(2) info FP1
-        dec     FP1e                    ; Synthesize log(sqrt(2)) as log(2)/2
-        jmp     fadd_2
+        jmp     fadd_half_fp1           ; Add log(2)/2 = log(sqrt(2))
 
 @out_of_range:
         jmp     raise_out_of_range
@@ -1497,7 +1498,6 @@ fexp:
         sta     FP0e
         rts
 
-.ifdef enable_trig_functions
 fsin_x = fp_scratch + .sizeof(Float) * 2
 ftan_x = fp_scratch + .sizeof(Float) * 3
 ftan_cos_x = fp_scratch + .sizeof(Float) * 4
@@ -1517,10 +1517,8 @@ fp_sin_coefficients:
 ; This is just the sine of FP0 value plus pi/2.
 
 fcos:
-        lday    #fp_pi                  ; Load pi
-        jsr     load_fp1
-        dec     FP1e                    ; Decrement exponent to generate pi/2
-        jsr     fadd_2                  ; Add
+        lday    #fp_pi                  ; Load pi and add pi/2 to FP0
+        jsr     fadd_half_fp1
 
 ; Fall through
 
@@ -1628,4 +1626,3 @@ fatn:
         ldax    #fp_atn_coefficients
         ldy     #12
         jmp     fpoly_odd
-.endif

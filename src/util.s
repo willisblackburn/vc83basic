@@ -27,8 +27,7 @@ copy:
         sbc     size                    ; Subtract size from 256; this is initial Y value for short block
         tay                             ; Into Y
         beq     @next_byte              ; Even number of blocks; skip all the short block stuff
-        clc                             ; Add size % 256 to source_ptr
-        lda     src_ptr
+        lda     src_ptr                 ; Add size % 256 to source_ptr (C=0 since size != 0 borrowed)
         adc     size
         sta     src_ptr
         bcs     @src_has_carry          ; Need to add 1 to src_ptr high byte; can just skip decrement instead

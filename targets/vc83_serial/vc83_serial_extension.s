@@ -3,9 +3,12 @@
 ; SPDX-License-Identifier: MIT
 
 .segment "BSS"
-dir_record:     .res 15
-dir_name        = dir_record
-dir_size        = dir_record + 11
+DIR_RECORD_MAX  = 64
+DIR_FLAG_DIR    = $01
+dir_record:     .res DIR_RECORD_MAX
+dir_flags       = dir_record
+dir_size        = dir_record+1
+dir_name        = dir_record+5
 
 tmp_l:          .res 1
 tmp_h:          .res 1
@@ -33,8 +36,8 @@ exec_open:
         tsx
         sta     $101,x                  ; Replace default mode on stack
 @no_mode:
-        jsr     pop_string_s0           ; Pop filename into S0 (checks string type)
-        pla                             ; Mode in A
+        jsr     pop_string_src          ; Pop filename into src_ptr, A = length (checks string type)
+        plx                             ; Mode in X
         jsr     open_channel
         bcs     @open_err
         rts
@@ -45,22 +48,48 @@ exec_open:
 @open_err:
         raise   ERR_IO_ERROR
 
+; Opens channel 7 if currently unused ($02E0 bit 7 clear), failing with C=1 if busy.
+; src_ptr = filename string, A = length, X = open mode
+open_channel_7:
+        bit     $02E0                   ; IOCB 7 device byte (bit 7 = open)
+        bmi     @busy                   ; Already open -> fail without closing
+        ldy     #7                      ; Channel 7
+        bne     open_channel_y          ; Unconditional
+@busy:
+        sec
+        rts
+
+; Unconditionally closes channel 7, sets channel = 7, and opens filename on channel 7.
+; src_ptr = filename string, A = length, X = open mode
+reopen_channel_7:
+        pha                             ; Save filename length across API_CLOSE
+        phx                             ; Save open mode across API_CLOSE
+        lda     #7
+        sta     channel
+        jsr     API_CLOSE               ; Close channel 7 in case already open
+        plx                             ; Restore open mode
+        pla                             ; Restore filename length
+; Fall through
+
 ; Opens a channel using OS API_OPEN ($E006).
-; S0 = filename string, length in (BC)
-; A = open mode
-; channel = channel index (0..7)
+; src_ptr = filename string, A = length, X = open mode, channel = channel index (0..7)
 open_channel:
-        sta     arg1                    ; Mode in arg1
-        ldy     #0
-        lda     (BC), y                 ; Length
-        sta     path_len                ; Length in path_len
-        lda     S0
-        sta     path_ptr                ; String ptr low
-        lda     S0+1
-        sta     path_ptr+1              ; String ptr high
+        pha                             ; Save filename length
         lda     channel
         and     #$07                    ; Channel 0..7
-        jsr     API_OPEN
+        tay                             ; Channel index in Y
+        pla                             ; Restore filename length
+open_channel_y:
+        stx     arg1                    ; Mode in arg1
+        jsr     set_path_from_src       ; path_len = A, path_ptr = src_ptr (Y SAFE)
+        tya                             ; Channel index in A
+        jmp     API_OPEN
+
+; Sets OS path_ptr = src_ptr and path_len = A.
+; Y SAFE
+set_path_from_src:
+        sta     path_len                ; Length in path_len
+        mvax    src_ptr, path_ptr       ; String ptr
         rts
 
 ; CLOSE [#channel]
@@ -106,30 +135,38 @@ exec_xio:
 ext_io_err:
         raise   ERR_IO_ERROR
 
+; ===========================================================================
+; MOUNT path$
+; UMOUNT path$
+; Forwards DEVCTL_MOUNT ($03) or DEVCTL_UMOUNT ($04) to OS API_DEVCTL ($E003).
+; PROLOG_POP_STRING pops path$ into src_ptr with length in A.
+; ===========================================================================
+exec_mount:
+        ldy     #DEVCTL_MOUNT           ; DEVCTL_MOUNT ($03)
+        .byte   $2C                     ; BIT abs skips next 2-byte ldy
+exec_umount:
+        ldy     #DEVCTL_UMOUNT          ; DEVCTL_UMOUNT ($04)
+        jsr     set_path_from_src       ; Store path_len = A, path_ptr = src_ptr (Y SAFE)
+        tya                             ; DEVCTL command code in A
+        jsr     API_DEVCTL              ; Invoke OS DEVCTL ($E003)
+        bcs     ext_io_err              ; Raise I/O error if carry set
+        rts
+
 ; DIR [{path}]
 exec_dir:
-        stz     path_len                ; Default to empty path ("", assumes "A:")
         jsr     peek_byte
-        beq     @check_channel          ; No argument: use empty path
-        jsr     evaluate_expression
-        jsr     push_pending
-        jsr     pop_string_s0           ; Pop path into S0, length in A
-        sta     path_len
-        mvax    S0, path_ptr
-@check_channel:
-        ; Check if Channel 7 is open by inspecting IOCB 7 ($02E0)
-        lda     $02E0                   ; IOCB 7 device byte
-        bpl     @channel_available
-        jmp     raise_io_error          ; Already open: fail without closing channel 7
-@channel_available:
-        lda     #OPEN_DIRECTORY
-        sta     arg1
-        lda     #7                      ; Channel 7
-        jsr     API_OPEN
+        beq     @open_dir               ; No argument: A = 0 (empty path, assumes "A:")
+        jsr     evaluate_expression     ; Z=1 if TYPE_NUMBER
+        beq     @dir_type_err
+        jsr     deref_s0_src            ; src_ptr = path data, A = length
+@open_dir:
+        ldx     #OPEN_DIRECTORY
+        jsr     open_channel_7
         bcc     @dir_read_loop
-
-        ; Open failed: fail immediately without closing channel 7
         jmp     raise_io_error
+
+@dir_type_err:
+        jmp     raise_type_mismatch
 
 @dir_read_loop:
         lda     #<dir_record
@@ -137,7 +174,7 @@ exec_dir:
         lda     #>dir_record
         sta     io_ptr+1
         stz     io_seg
-        lda     #15                     ; DIR_RECORD_SIZE
+        lda     #DIR_RECORD_MAX         ; Variable-length DirRecord buffer size
         sta     io_len
         stz     io_len+1
         lda     #7
@@ -162,79 +199,50 @@ exec_dir:
         rts
 
 @print_entry:
-        ; Print filename and pad to column 14
-        lda     #0
-        sta     D
+        ; Print null-terminated filename (with trailing '/' for directories)
+        stz     D
         ldy     #0
 @print_name:
-        lda     dir_name, y
-        cmp     #' '
+        lda     dir_name,y
         beq     @name_done
-        tax
-        tya
-        pha
-        txa
+        phy
         jsr     putch
-        pla
-        tay
+        ply
         inc     D
         iny
-        cpy     #8
-        bne     @print_name
+        bra     @print_name
 
 @name_done:
-        ; Check if extension is non-spaces
-        lda     dir_name + 8
-        cmp     #' '
-        bne     @print_ext_dot
-        lda     dir_name + 9
-        cmp     #' '
-        bne     @print_ext_dot
-        lda     dir_name + 10
-        cmp     #' '
+        lda     dir_flags
+        and     #DIR_FLAG_DIR           ; Directory entry?
         beq     @pad_spaces
-
-@print_ext_dot:
-        lda     #'.'
+        lda     #'/'
         jsr     putch
         inc     D
-        ldy     #8
-@print_ext:
-        lda     dir_name, y
-        cmp     #' '
-        beq     @pad_spaces
-        tax
-        tya
-        pha
-        txa
-        jsr     putch
-        pla
-        tay
-        inc     D
-        iny
-        cpy     #11
-        bne     @print_ext
 
 @pad_spaces:
         lda     D
-        cmp     #14
-        bcs     @print_size
+        cmp     #16
+        bcs     @print_sep
         lda     #' '
         jsr     putch
         inc     D
-        jmp     @pad_spaces
+        bra     @pad_spaces
+
+@print_sep:
+        lda     #' '
+        jsr     putch
 
 @print_size:
-
         ; Convert 32-bit size in dir_size to float and print
         lda     dir_size
         sta     FP0t
-        lda     dir_size + 1
-        sta     FP0t + 1
-        lda     dir_size + 2
-        sta     FP0t + 2
-        lda     dir_size + 3
-        sta     FP0t + 3
+        lda     dir_size+1
+        sta     FP0t+1
+        lda     dir_size+2
+        sta     FP0t+2
+        lda     dir_size+3
+        sta     FP0t+3
         lda     #0
         sta     FP0s                    ; Positive sign
         jsr     int32_to_fp             ; Convert 32-bit int in FP0t to float in FP0
@@ -265,13 +273,11 @@ exec_status:
 ; ===========================================================================
 ; SOURCE string
 ; Opens string as channel 7 for read and sets default_channel to 7.
+; PROLOG_POP_STRING pops filename into src_ptr with length in A.
 ; ===========================================================================
 exec_source:
-        lda     #7                      ; Channel 7 is reserved for SOURCE
-        sta     channel
-        jsr     API_CLOSE               ; Close channel 7 in case already open
-        lda     #OPEN_READ              ; Open mode: read
-        jsr     open_channel
+        ldx     #OPEN_READ              ; Open mode: read
+        jsr     reopen_channel_7        ; Close ch7 if open, set channel = 7, open path
         bcs     @fail                   ; If open failed then raise error
         lda     #7
         sta     default_channel         ; Direct subsequent input to channel 7
@@ -381,10 +387,10 @@ grmode_palette_name_len = 13
 grmode_charset_name:    .byte   "B:CHARSET.DAT"
 grmode_charset_name_len = 13
 
-grmode_console_name:    .byte   "C:"
+grmode_console_name:    .byte   "T:"
 grmode_console_name_len = 2
 
-grmode_host_name:       .byte   "H:"
+grmode_host_name:       .byte   "U:"
 grmode_host_name_len    = 2
 
 grmode_screen_name:     .byte   "S3:"
@@ -419,7 +425,7 @@ exec_grmode:
         lda     #6
         jsr     API_CLOSE
 
-        ; Disable layers 0 and 1, set background to Palette 2 Color 0, disable all 32 sprites
+        ; Disable layers 0 and 1, set background to Palette 2 Color 0, disable all 64 sprites
         mva     #$B0, BANK_SELECT_D
         stz     $D00C                   ; Layer 0 mode = 0 (disabled)
         stz     $D02C                   ; Layer 1 mode = 0 (disabled)
@@ -428,7 +434,8 @@ exec_grmode:
         ldx     #0
         clc
 @clear_sprites:
-        stz     $D106,x                 ; Disable sprite flags/stretch
+        stz     $D106,x                 ; Disable sprites 0-31 flags/stretch
+        stz     $D206,x                 ; Disable sprites 32-63 flags/stretch
         txa
         adc     #8
         tax
@@ -457,7 +464,7 @@ exec_grmode:
         ldx     #$40
         jsr     setup_full_layer
 
-        ; If channel 0 is open to other device (e.g. H:), leave it alone
+        ; If channel 0 is open to other device (e.g. U:), leave it alone
         jsr     is_channel_0_other      ; Carry set if open to non-console device
         bcs     @text_done
 
@@ -532,7 +539,7 @@ exec_grmode:
         dex
         bpl     @zero_l2_tail
 
-        ; Re-open channel 0 to console on Layer 2 (clears $FE00 with spaces; falls back to H:)
+        ; Re-open channel 0 to console on Layer 2 (clears $FE00 with spaces; falls back to U:)
         jsr     @open_console_or_host
         bcc     @check_suppress
         jmp     @io_err
@@ -551,7 +558,7 @@ exec_grmode:
 @hide_l2:
         mva     #$B0, BANK_SELECT_D     ; Select VCGA register bank
         stz     $D04C                   ; Layer 2 mode = 0 (hidden)
-        stz     $D1FE                   ; Disable Sprite 31 cursor
+        stz     $D106                   ; Disable Sprite 0 cursor
         rts
 
 @open_console_or_host:
@@ -563,9 +570,9 @@ exec_grmode:
         mva     #grmode_console_name_len, path_len
         lda     #0
         jsr     API_OPEN
-        bcc     @open_done              ; Success: C: is open on channel 0
+        bcc     @open_done              ; Success: T: is open on channel 0
 
-        ; C: unavailable (no keyboard): hide Layer 2 and open H: on channel 0
+        ; T: unavailable (no keyboard): hide Layer 2 and open U: on channel 0
         jsr     @hide_l2
         mva     #OPEN_READ_WRITE, arg1
         mvax    #grmode_host_name, path_ptr
@@ -864,14 +871,20 @@ exec_sync:
         cmp     #128                            ; Limit to max 127 frames (~2.1s)
         bcs     @out_of_range
 
-        clc
-        adc     sync_last_frame
-        sta     sync_last_frame
+        tay                                     ; Save frame count across SRC_ADDR setup
 
         ; Point SRC_ADDR to VCGA Frame Count [7:0] at $B0082
         stz     MODE
-        mvax    #$0082, SRC_ADDR
+        mva     #$82, SRC_ADDR
+        stz     SRC_ADDR+1
         mva     #$B0, SRC_ADDR+2
+
+        tya
+        beq     @reset                          ; n = 0: reset baseline immediately
+
+        clc
+        adc     sync_last_frame
+        sta     sync_last_frame
 
 @spin:
         lda     sync_last_frame
@@ -880,7 +893,8 @@ exec_sync:
         beq     @done
         bpl     @spin
 
-        ; Target is overdue (in the past); reset baseline to current frame
+@reset:
+        ; Reset baseline to current frame (n = 0 or target is overdue)
         mva     SRC_DATA, sync_last_frame
 
 @done:
@@ -952,167 +966,18 @@ set_dst_addr_from_fp0:
         jmp     raise_out_of_range
 
 ; ===========================================================================
-; SPIOPEN port, cs [, mode [, clk_div]]
-; Configures and enables the SPI controller on the specified I/O port.
-; ===========================================================================
-exec_spiopen:
-        jsr     eval_byte_arg           ; Evaluate port (0..15)
-        pha                             ; Save port
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate CS line (0..3)
-        cmp     #4                      ; Verify CS is in range 0..3
-        bcs     io_out_of_range
-        sta     tmp_l                   ; Save CS line
-        stz     tmp_h                   ; Default mode = 0
-        jsr     peek_byte               ; Optional mode argument present?
-        beq     @default_clk
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate mode (0..7)
-        cmp     #8                      ; Verify mode is in range 0..7
-        bcs     io_out_of_range
-        asl     A                       ; Shift mode into bits 3:1
-        sta     tmp_h
-        jsr     peek_byte               ; Optional clk_div argument present?
-        beq     @default_clk
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate clk_div (0..255)
-        bra     @apply
-
-@default_clk:
-        lda     #2                      ; Default clk_div = 2 (8.44 MHz)
-@apply:
-        sta     arg2                    ; Save clk_div
-        pla                             ; Restore port
-        ldx     #CAP_SPI
-        jsr     check_io_port           ; Validate port and set up io_ptr
-        ldy     #IO_SPI_CTRL
-        lda     #0
-        sta     (io_ptr),y              ; Disable SPI so CS select writes directly
-        ldy     #IO_SPI_CLK_DIV
-        lda     arg2
-        sta     (io_ptr),y              ; Write IO_SPI_CLK_DIV ($22)
-        iny                             ; Advance to IO_SPI_CS_SELECT ($23)
-        lda     tmp_l
-        sta     (io_ptr),y              ; Set idle CS line with cs_enable = 0
-        ldy     #IO_SPI_CTRL
-        lda     tmp_h
-        ora     #$01                    ; Combine (mode << 1) with spi_en
-        sta     (io_ptr),y              ; Enable SPI controller ($20)
-        rts
-
-; ===========================================================================
-; I2COPEN port, addr [, clk_div]
-; Configures and enables the I2C controller on the specified I/O port.
-; ===========================================================================
-exec_i2copen:
-        jsr     eval_byte_arg           ; Evaluate port (0..15)
-        pha                             ; Save port
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate target address
-        bmi     io_out_of_range         ; Verify target address is 0..127
-        sta     tmp_l                   ; Save target address
-        jsr     peek_byte               ; Optional clk_div argument present?
-        beq     @default_clk
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate clk_div (0..255)
-        bra     @apply
-
-@default_clk:
-        lda     #85                     ; Default clk_div = 85 (~99.3 kHz)
-@apply:
-        sta     arg2                    ; Save clk_div
-        pla                             ; Restore port
-        ldx     #CAP_I2C
-        jsr     check_io_port           ; Validate port and set up io_ptr
-        ldy     #IO_I2C_CLK_DIV
-        lda     arg2
-        sta     (io_ptr),y              ; Write IO_I2C_CLK_DIV ($32)
-        iny                             ; Advance to IO_I2C_ADDR ($33)
-        lda     tmp_l
-        sta     (io_ptr),y              ; Write IO_I2C_ADDR ($33)
-        ldy     #IO_I2C_CTRL
-        lda     #1
-        sta     (io_ptr),y              ; Enable I2C controller ($30)
-        rts
-
-io_out_of_range:
-        jmp     raise_out_of_range
-
-; ===========================================================================
-; BUF$(b1 [, b2, ...])
-; Packs byte arguments (0..255) into a newly allocated string using the 6502
-; hardware stack.
-; ===========================================================================
-fun_buf_s:
-        lda     #0                      ; Initialize byte count on stack
-        pha
-@loop:
-        jsr     eval_byte_arg           ; Evaluate next byte argument (0..255)
-        tay                             ; Save byte in Y
-        pla                             ; Pull current byte count
-        inc     A                       ; Increment count
-        phy                             ; Push byte onto hardware stack
-        pha                             ; Push updated count on top
-        tsx                             ; Check hardware stack pointer
-        bpl     @stack_error            ; Error if stack grew below $80
-        jsr     peek_byte               ; Check for TOK_COMMA (more arguments)
-        cmp     #TOK_COMMA
-        bne     @done                   ; TOK_RPAREN -> finished
-        inc     line_pos                ; Skip comma
-        bra     @loop
-
-@done:
-        pla                             ; Pull total byte count
-        jsr     string_alloc_for_copy   ; Allocate string, dst_ptr = data, Y = len
-@copy:
-        dey
-        pla                             ; Pull bytes in reverse order (Y-1 down to 0)
-        sta     (dst_ptr),y
-        tya
-        bne     @copy
-        rts
-
-@stack_error:
-        jmp     raise_stack
-
-; ===========================================================================
-; SPI / I2C Helper Routines
-; ===========================================================================
-check_io_port:
-        cmp     #16                     ; Verify port is in range 0..15
-        bcs     io_out_of_range
-        ora     #$D0                    ; Map to Window D page ($D0..$DF)
-        sta     io_ptr+1
-        stz     io_ptr
-        mva     #$E0, BANK_SELECT_D     ; Select I/O bank ($E0000) in Window D
-        txa                             ; Capability mask in A
-        and     (io_ptr)                ; Check IO_CAPABILITIES at offset $00
-        beq     io_error                ; Capability not supported -> I/O error
-        rts
-
-call_spixfer:
-        jsr     API_SPIXFER
-        bcs     io_error
-        rts
-
-call_i2cxfer:
-        jsr     API_I2CXFER
-        bcs     io_error
-        rts
-
-; ===========================================================================
 ; EXEC path
 ; Calls OS API_EXEC ($E000) to load and execute a binary program.
-; PROLOG_POP_STRING pops path into S0 with length in A.
+; PROLOG_POP_STRING pops path into src_ptr with length in A.
 ; ===========================================================================
 exec_exec:
-        sta     path_len                ; Store path length
-        mvax    S0, path_ptr            ; Store path pointer
+        jsr     set_path_from_src       ; Store path_len = A, path_ptr = src_ptr
         jsr     API_EXEC                ; Load and execute (only returns on error)
 io_error:
         jmp     raise_io_error
 
-eval_next_string_arg:
-        inc     line_pos                ; Skip TOK_COMMA
-        jsr     evaluate_expression     ; Evaluate string expression -> S0
-        lda     expr_type               ; Verify expression is a string
-        beq     io_type_mismatch
-        rts
+io_range_err:
+        jmp     raise_out_of_range
 
 eval_next_int_arg:
         inc     line_pos                ; Skip TOK_COMMA
@@ -1130,49 +995,12 @@ require_byte_fp0:
         jsr     require_int_fp0         ; Convert numeric FP0 to 16-bit int in AX
 require_byte_ax:
         cpx     #0                      ; Verify value is in range 0..255
-        bne     io_out_of_range
+        bne     io_range_err
         rts
 
 pop_byte_fp0:
         jsr     pop_int_fp0             ; Pop numeric value and truncate to AX
         bra     require_byte_ax
-
-prepare_write_transfer:
-        stx     arg1                    ; Store transfer flags in arg1
-        jsr     set_io_buffer_s0        ; Set io_ptr = S0, io_len = A
-        jmp     pop_byte_fp0            ; Pop port (0..255) into A
-
-set_io_buffer_s0:
-        sta     io_len                  ; Set low byte of transfer length
-        stz     io_len+1                ; High byte of transfer length = 0
-        mvax    S0, io_ptr              ; Point io_ptr to string data buffer
-        rts
-
-alloc_copy_s0:
-        jsr     push_string_s0          ; Push source string on value stack
-        lday    S0
-        jsr     load_s0                 ; A = source string length
-        jsr     string_alloc_for_copy   ; Allocate string (string_ptr), dst_ptr = data
-        jsr     pop_string_s0           ; Pop relocated source string: S0 = data
-        tay                             ; Length in Y
-        ldax    S0                      ; Source data pointer in AX
-        jmp     copy_y_from             ; Copy Y bytes from AX to dst_ptr
-
-; ===========================================================================
-; SPIWRITE port, tx$
-; I2CWRITE port, tx$
-; Transmits tx$ as a complete SPI or I2C write transaction.
-; PROLOG_POP_STRING pops tx$ into S0 (data ptr) and A (length); port is on stack.
-; ===========================================================================
-exec_spiwrite:
-        ldx     #SPI_WRITE_ONLY         ; Discard received bytes, release CS
-        jsr     prepare_write_transfer  ; Set io_ptr/io_len, arg1 = X, pop port
-        jmp     call_spixfer
-
-exec_i2cwrite:
-        ldx     #0                      ; Write with START and STOP
-        jsr     prepare_write_transfer  ; Set io_ptr/io_len, arg1 = X, pop port
-        jmp     call_i2cxfer
 
 ; ===========================================================================
 ; SPACE$(len)
@@ -1184,14 +1012,15 @@ exec_i2cwrite:
 fun_space_s:
         jsr     require_byte_ax         ; Verify length in AX is 0..255
         ldy     #' '                    ; Fill byte = space ($20)
-        phy                             ; Save fill byte
-        bra     string_fill
+        bra     alloc_filled_string
 
 fun_string_s:
         jsr     require_byte_ax         ; Verify fill byte is 0..255
         pha                             ; Save fill byte
         jsr     pop_byte_fp0            ; Pop length (0..255) into A
-string_fill:
+        ply                             ; Fill byte in Y
+alloc_filled_string:
+        phy                             ; Save fill byte across string_alloc_for_copy
         jsr     string_alloc_for_copy   ; Allocate string, dst_ptr = data, Y = len
         pla                             ; Restore fill byte
         cpy     #0                      ; Empty string?
@@ -1206,200 +1035,12 @@ string_fill:
 io_type_mismatch:
         jmp     raise_type_mismatch
 
-; ===========================================================================
-; SPI$(port, [cmd$,] tx$)
-; Executes a full-duplex SPI exchange (2 args) or command-then-exchange (3 args)
-; and returns the received bytes as a string.
-; ===========================================================================
-fun_spi_s:
-        jsr     eval_byte_arg           ; Evaluate port (0..15)
-        pha                             ; Save port
-        jsr     eval_next_string_arg    ; Skip comma, evaluate 2nd arg
-        jsr     peek_byte
-        cmp     #TOK_COMMA              ; Check if 3rd argument is present
-        bne     @two_args
-
-        ; 3 arguments: SPI$(port, cmd$, tx$)
-        jsr     push_string_s0          ; Push cmd$ on value stack (GC safe)
-        jsr     eval_next_string_arg    ; Skip comma, evaluate tx$
-        jsr     alloc_copy_s0           ; Allocate copy of tx$ at string_ptr
-        jsr     pop_string_s0           ; Pop cmd$: S0 = data ptr, A = length
-        beq     @exchange               ; Skip Phase 1 if cmd$ is empty
-        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = A
-        mva     #SPI_WRITE_ONLY | SPI_CS_HOLD, arg1
-        tsx
-        lda     $101,x                  ; Read port from stack
-        jsr     call_spixfer            ; Phase 1: write cmd$ and hold CS low
-        bra     @exchange
-
-@two_args:
-        ; 2 arguments: SPI$(port, tx$)
-        jsr     alloc_copy_s0           ; Allocate copy of tx$ at string_ptr
-
-@exchange:
-        lday    string_ptr
-        jsr     load_s0                 ; S0 = string_ptr + 1, A = length
-        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = length
-        stz     arg1                    ; Full-duplex exchange, release CS
-        pla                             ; Restore port
-        jmp     call_spixfer
-
-
-; ===========================================================================
-; I2C$(port, [tx$,] rx_len)
-; Executes an I2C read (2 args) or write-then-repeated-start-read (3 args)
-; and returns the received bytes as a string.
-; ===========================================================================
-fun_i2c_s:
-        jsr     eval_byte_arg           ; Evaluate port (0..15)
-        pha                             ; Save port
-        inc     line_pos                ; Skip comma
-        jsr     evaluate_expression     ; Evaluate 2nd arg (rx_len or tx$)
-        jsr     peek_byte
-        cmp     #TOK_COMMA              ; Check if 3rd argument is present
-        beq     @three_args
-
-        ; 2 arguments: I2C$(port, rx_len)
-        jsr     require_byte_fp0        ; Verify rx_len is numeric 0..255
-        jsr     string_alloc_for_copy   ; Allocate RX string at string_ptr
-        bra     @read_phase
-
-@three_args:
-        ; 3 arguments: I2C$(port, tx$, rx_len)
-        lda     expr_type               ; Verify tx$ is a string
-        beq     io_type_mismatch
-        jsr     push_string_s0          ; Push tx$ on value stack (GC safe)
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate rx_len (0..255)
-        jsr     string_alloc_for_copy   ; Allocate RX string at string_ptr
-        jsr     pop_string_s0           ; Pop tx$: S0 = data ptr, A = length
-        beq     @read_phase             ; Skip write phase if tx$ is empty
-        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = A
-        mva     #I2C_NO_STOP, arg1      ; Write tx$ without STOP
-        tsx
-        lda     $101,x                  ; Read port from stack
-        jsr     call_i2cxfer            ; Phase 1: START + addr+W + tx$
-
-@read_phase:
-        lday    string_ptr
-        jsr     load_s0                 ; S0 = string_ptr + 1, A = rx_len
-        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = rx_len
-        mva     #I2C_READ, arg1         ; Read rx_len bytes with STOP at end
-        pla                             ; Restore port
-        jmp     call_i2cxfer
-
-; ===========================================================================
-; SPICLOSE port
-; I2CCLOSE port
-; Disables the SPI or I2C controller on the specified I/O port.
-; PROLOG_POP_INT pops port into AX.
-; ===========================================================================
-exec_spiclose:
-        ldy     #IO_SPI_CTRL
-        jsr     require_byte_ax         ; Verify port high byte is 0
-        ldx     #CAP_SPI
-        bne     io_close                ; Unconditional
-
-exec_i2cclose:
-        ldy     #IO_I2C_CTRL
-        jsr     require_byte_ax         ; Verify port high byte is 0
-        ldx     #CAP_I2C
-io_close:
-        jsr     check_io_port           ; Validate port and set up io_ptr
-        lda     #0
-        sta     (io_ptr),y              ; Disable controller
-        rts
-
-; ===========================================================================
-; PORTDIR port, dir
-; Sets the 16-bit GPIO direction mask (0 = input, 1 = output).
-; PROLOG_POP_INT pops dir into AX; port is on the value stack.
-; ===========================================================================
-exec_portdir:
-        stax    DE                      ; Save 16-bit direction mask in DE
-        jsr     pop_byte_fp0            ; Pop port (0..255) into A
-        ldx     #CAP_GPIO
-        jsr     check_io_port           ; Validate port and set up io_ptr
-        ldy     #IO_GPIO_DIR_0
-        lda     D
-        sta     (io_ptr),y              ; Write Group 0 direction ($12)
-        ldy     #IO_GPIO_DIR_1
-        lda     E
-        sta     (io_ptr),y              ; Write Group 1 direction ($1A)
-        rts
-
-; ===========================================================================
-; PORTWRITE port, value [, mask]
-; Writes to the 16-bit GPIO output registers, optionally masked by mask.
-; ===========================================================================
-exec_portwrite:
-        jsr     eval_byte_arg           ; Evaluate port (0..15)
-        pha                             ; Save port
-        jsr     eval_next_int_arg       ; Skip comma, evaluate 16-bit value
-        stax    DE                      ; Save value in DE
-        lda     #$FF
-        sta     tmp_l                   ; Default mask = $FFFF
-        sta     tmp_h
-        jsr     peek_byte               ; Optional mask argument present?
-        beq     @apply
-        jsr     eval_next_int_arg       ; Skip comma, evaluate 16-bit mask
-        stax    tmp_l                   ; Save mask in tmp_l/tmp_h
-@apply:
-        pla                             ; Restore port
-        ldx     #CAP_GPIO
-        jsr     check_io_port           ; Validate port and set up io_ptr
-        ldy     #IO_GPIO_OUT_0
-        lda     (io_ptr),y              ; Read Group 0 output ($10)
-        eor     D
-        and     tmp_l
-        eor     (io_ptr),y
-        sta     (io_ptr),y              ; Write updated Group 0 output ($10)
-        ldy     #IO_GPIO_OUT_1
-        lda     (io_ptr),y              ; Read Group 1 output ($18)
-        eor     E
-        and     tmp_h
-        eor     (io_ptr),y
-        sta     (io_ptr),y              ; Write updated Group 1 output ($18)
-        rts
-
-; ===========================================================================
-; PORTRESET port [, pulse_len [, polarity]]
-; Triggers a hardware reset pulse on the specified I/O port.
-; ===========================================================================
-exec_portreset:
-        jsr     eval_byte_arg           ; Evaluate port (0..15)
-        pha                             ; Save port
-        mva     #63, tmp_l              ; Default pulse_len = 63 (~478 us)
-        mva     #$04, tmp_h             ; Default CTRL = $04 (auto-pulse, active-low)
-        jsr     peek_byte               ; Optional pulse_len argument present?
-        beq     @apply
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate pulse_len (0..255)
-        sta     tmp_l
-        jsr     peek_byte               ; Optional polarity argument present?
-        beq     @apply
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate polarity (0..1)
-        cmp     #2                      ; Verify polarity is 0 or 1
-        bcs     port_out_of_range
-        asl     A                       ; Shift polarity into bit 1
-        ora     #$04                    ; Combine with auto-pulse trigger (bit 2)
-        sta     tmp_h
-@apply:
-        pla                             ; Restore port
-        ldx     #CAP_RESET
-        jsr     check_io_port           ; Validate port and set up io_ptr
-        ldy     #IO_RESET_PULSE_LEN
-        lda     tmp_l
-        sta     (io_ptr),y              ; Write pulse length ($71)
-        dey                             ; Advance to IO_RESET_CTRL ($70)
-        lda     tmp_h
-        sta     (io_ptr),y              ; Trigger reset pulse ($70)
-        rts
-
 eval_midi_header:
         sta     tmp_h                   ; Save status opcode ($90, $B0, or $C0)
         jsr     eval_byte_arg           ; Evaluate MIDI channel (1..16)
         dec     A                       ; Convert 1..16 to 0..15
         cmp     #16
-        bcs     port_out_of_range
+        bcs     midi_out_of_range
         ora     tmp_h
         sta     tmp_h                   ; Store full status byte ($9n, $Bn, or $Cn)
         jsr     eval_next_midi_byte     ; Evaluate first 7-bit data byte (0..127)
@@ -1408,121 +1049,11 @@ eval_midi_header:
 
 eval_next_midi_byte:
         jsr     eval_next_byte_arg      ; Skip comma and evaluate byte (0..255)
-        bmi     port_out_of_range       ; MIDI data bytes must be 0..127
+        bmi     midi_out_of_range       ; MIDI data bytes must be 0..127
         rts
 
-port_out_of_range:
+midi_out_of_range:
         jmp     raise_out_of_range
-
-; ===========================================================================
-; PORTPWM port [, pin, period, duty [, prescaler [, invert]]]
-; Configures and enables (or disables) the 16-bit PWM generator on a port.
-; ===========================================================================
-exec_portpwm:
-        jsr     eval_byte_arg           ; Evaluate port (0..15)
-        pha                             ; Save port
-        stz     tmp_h                   ; Default CTRL = 0 (disabled)
-        jsr     peek_byte               ; Check if only port was given
-        beq     @apply_ctrl             ; 1 arg: disable PWM on port
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate pin (0..15)
-        cmp     #16                     ; Verify pin is in range 0..15
-        bcs     port_out_of_range
-        asl     A                       ; Shift pin into bits 7:4
-        asl     A
-        asl     A
-        asl     A
-        ora     #$01                    ; Set bit 0 (pwm_en = 1)
-        sta     tmp_h                   ; Save CTRL byte
-        jsr     eval_next_int_arg       ; Skip comma, evaluate 16-bit period
-        stax    arg2                    ; Save period in arg2/arg3
-        jsr     eval_next_int_arg       ; Skip comma, evaluate 16-bit duty
-        stax    DE                      ; Save duty in DE
-        stz     tmp_l                   ; Default prescaler = 0
-        jsr     peek_byte               ; Optional prescaler argument present?
-        beq     @apply_all
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate prescaler (0..255)
-        sta     tmp_l
-        jsr     peek_byte               ; Optional invert argument present?
-        beq     @apply_all
-        jsr     eval_next_byte_arg      ; Skip comma, evaluate invert (0..1)
-        cmp     #2                      ; Verify invert is 0 or 1
-        bcs     port_out_of_range
-        asl     A                       ; Shift invert into bit 1
-        ora     tmp_h
-        sta     tmp_h
-@apply_all:
-        pla                             ; Restore port
-        ldx     #CAP_PWM
-        jsr     check_io_port           ; Validate port and set up io_ptr
-        ldy     #IO_PWM_PRESCALER
-        lda     tmp_l
-        sta     (io_ptr),y              ; Write prescaler ($51)
-        iny
-        lda     arg2
-        sta     (io_ptr),y              ; Write period low ($52)
-        iny
-        lda     arg3
-        sta     (io_ptr),y              ; Write period high ($53)
-        iny
-        lda     D
-        sta     (io_ptr),y              ; Write duty low ($54)
-        iny
-        lda     E
-        sta     (io_ptr),y              ; Write duty high ($55)
-        lda     arg2                    ; If period == 0 and duty == 0, disable PWM
-        ora     arg3
-        ora     D
-        ora     E
-        bne     @write_ctrl
-        stz     tmp_h
-        bra     @write_ctrl
-
-@apply_ctrl:
-        pla                             ; Restore port
-        ldx     #CAP_PWM
-        jsr     check_io_port           ; Validate port and set up io_ptr
-@write_ctrl:
-        ldy     #IO_PWM_CTRL
-        lda     tmp_h
-        sta     (io_ptr),y              ; Write PWM control register ($50)
-        rts
-
-; ===========================================================================
-; PORT(port)
-; Returns the 16-bit GPIO input state for the specified I/O port.
-; PROLOG_POP_INT pops port into AX.
-; ===========================================================================
-fun_port:
-        jsr     require_byte_ax         ; Verify port high byte is 0
-        ldx     #CAP_GPIO
-        jsr     check_io_port           ; Validate port and set up io_ptr
-        ldy     #IO_GPIO_IN_1
-        lda     (io_ptr),y              ; Read Group 1 input ($19)
-        tax                             ; High byte in X
-        ldy     #IO_GPIO_IN_0
-        lda     (io_ptr),y              ; Read Group 0 input ($11) in A
-        rts
-
-; ===========================================================================
-; PORTADC(port)
-; Enables the ADC slice and returns the 12-bit analog sample (0..4095).
-; PROLOG_POP_INT pops port into AX.
-; ===========================================================================
-fun_portadc:
-        jsr     require_byte_ax         ; Verify port high byte is 0
-        ldx     #CAP_ANALOG
-        jsr     check_io_port           ; Validate port and set up io_ptr
-        ldy     #IO_ADC_CTRL
-        lda     #1
-        sta     (io_ptr),y              ; Ensure ADC is enabled ($60)
-        ldy     #IO_ADC_DATA_LO
-        lda     (io_ptr),y              ; Read low byte ($62) and latch high nibble
-        pha                             ; Save low byte
-        iny                             ; Advance to IO_ADC_DATA_HI ($63)
-        lda     (io_ptr),y              ; Read latched high nibble
-        tax                             ; High byte in X
-        pla                             ; Low byte in A
-        rts
 
 ; ===========================================================================
 ; NOTE [#channel] mchan, note [, velocity]
@@ -1648,5 +1179,297 @@ fun_hex_s:
         dex
         bne     @copy_loop
         rts
+
+; ===========================================================================
+; LE(s$ [, pos, len])
+; BE(s$ [, pos, len])
+; Extracts an unsigned 1..4 byte little-endian or big-endian integer from s$.
+; In 1-arg form, pos defaults to 1 and len defaults to LEN(s$).
+; ===========================================================================
+fun_be:
+        lda     #1                      ; Endian flag: 1 = big-endian
+        bra     le_be_common
+
+fun_le:
+        lda     #0                      ; Endian flag: 0 = little-endian
+le_be_common:
+        pha                             ; Save endian flag
+        jsr     evaluate_expression     ; Evaluate s$ (Z=1 if TYPE_NUMBER)
+        beq     @type_err               ; Must be a string
+        jsr     peek_byte
+        cmp     #TOK_COMMA              ; 3-argument form?
+        beq     @three_args
+
+        ; 1-argument form: whole string (must be 1..4 bytes)
+        jsr     deref_s0_src            ; src_ptr = data ptr, A = strlen
+        jsr     require_width_1_to_4    ; Verify 1 <= len <= 4
+        sta     D                       ; D = len
+        stz     E                       ; E = 0-based offset = 0
+        bra     @unpack
+
+@three_args:
+        jsr     push_string             ; Push s$ on value stack (GC safe)
+        jsr     eval_next_byte_arg      ; Skip comma, evaluate 1-based pos (0..255)
+        sec
+        sbc     #1                      ; Convert to 0-based offset
+        bcc     le_be_range_err         ; Reject pos = 0
+        pha                             ; Save 0-based offset
+        jsr     eval_next_byte_arg      ; Skip comma, evaluate len
+        jsr     require_width_1_to_4    ; Verify 1 <= len <= 4
+        sta     D                       ; D = len
+        jsr     pop_string_src          ; Pop relocated s$: src_ptr = data ptr, A = strlen
+        sta     arg1                    ; Save strlen
+        pla                             ; Recover 0-based offset
+        sta     E                       ; E = 0-based offset
+        clc
+        adc     D                       ; offset + len
+        bcs     le_be_range_err         ; Overflow > 255
+        cmp     arg1                    ; offset + len <= strlen?
+        beq     @unpack
+        bcs     le_be_range_err
+
+@unpack:
+        stz     FP0s                    ; Unsigned result
+        stz     FP0t
+        stz     FP0t+1
+        stz     FP0t+2
+        stz     FP0t+3
+        ldy     E                       ; Start at 0-based offset
+        pla                             ; Pull endian flag (0 = LE, 1 = BE)
+        bne     @be_loop_init
+        ldx     #0
+@le_loop:
+        lda     (src_ptr),y
+        sta     FP0t,x
+        iny
+        inx
+        cpx     D
+        bne     @le_loop
+        jmp     int32_to_fp
+
+@be_loop_init:
+        ldx     D
+@be_loop:
+        dex
+        lda     (src_ptr),y
+        sta     FP0t,x
+        iny
+        cpx     #0
+        bne     @be_loop
+        jmp     int32_to_fp
+
+@type_err:
+        jmp     raise_type_mismatch
+
+le_be_range_err:
+        jmp     raise_out_of_range
+
+require_width_1_to_4:
+        cmp     #1
+        bcc     le_be_range_err
+        cmp     #5
+        bcs     le_be_range_err
+        rts
+
+; ===========================================================================
+; LE$(val, len)
+; BE$(val, len)
+; Encodes 32-bit two's-complement val into len (1..4) bytes (low len bytes,
+; no width range check). PROLOG_POP_INT pops len into AX; val is on stack.
+; ===========================================================================
+fun_be_s:
+        ldy     #1                      ; Endian flag: 1 = big-endian
+        bra     le_be_s_common
+
+fun_le_s:
+        ldy     #0                      ; Endian flag: 0 = little-endian
+le_be_s_common:
+        phy                             ; Save endian flag
+        jsr     require_byte_ax         ; Verify len high byte is 0
+        jsr     require_width_1_to_4    ; Verify 1 <= len <= 4
+        pha                             ; Save len
+        jsr     pop_fp0                 ; Pop val into FP0 (verifies numeric)
+        jsr     fp0_to_twos_comp32      ; Convert FP0 to 32-bit two's complement in FP0t
+        pla                             ; Restore len
+        sta     D
+        jsr     string_alloc_for_copy   ; Allocate len-byte string, dst_ptr = data, Y = len
+        pla                             ; Pull endian flag (0 = LE, 1 = BE)
+        bne     @be_s_init
+@le_s_loop:
+        dey
+        lda     FP0t,y
+        sta     (dst_ptr),y
+        tya
+        bne     @le_s_loop
+        rts
+
+@be_s_init:
+        ldx     #0
+@be_s_loop:
+        dey
+        lda     FP0t,x
+        sta     (dst_ptr),y
+        inx
+        tya
+        bne     @be_s_loop
+        rts
+
+; Converts numeric FP0 to 32-bit two's-complement integer in FP0t[0..3].
+; Raises ERR_OUT_OF_RANGE if |FP0| >= 2^32.
+fp0_to_twos_comp32:
+        jsr     truncate_fp_to_int32
+        bmi     @in_range
+        cmp     #32
+        bcs     bitx_range_err
+@in_range:
+        bit     FP0s
+        bpl     @done
+        jmp     negate_significand
+@done:
+        rts
+bitx_range_err:
+        jmp     raise_out_of_range
+
+; ===========================================================================
+; BITX(val, mask [, signed])
+; Extracts and right-justifies the 32-bit bitfield defined by mask, optionally
+; sign-extending from the highest set bit of mask when signed = 1.
+; ===========================================================================
+fun_bitx:
+        jsr     evaluate_expression     ; Evaluate val
+        jsr     require_number
+        jsr     fp0_to_twos_comp32      ; 32-bit two's complement in FP0t
+        ldx     #0
+@push_val:
+        lda     FP0t,x
+        pha                             ; Push val[0..3] onto hardware stack
+        inx
+        cpx     #4
+        bne     @push_val
+
+        inc     line_pos                ; Skip comma
+        jsr     evaluate_expression     ; Evaluate mask
+        jsr     require_number
+        bit     FP0s                    ; Reject negative mask
+        bmi     bitx_range_err
+        jsr     truncate_fp_to_int32
+        bmi     @mask_ok
+        cmp     #32
+        bcs     bitx_range_err
+@mask_ok:
+        ldx     #0
+@push_mask:
+        lda     FP0t,x
+        pha                             ; Push mask[0..3] onto hardware stack
+        inx
+        cpx     #4
+        bne     @push_mask
+
+        jsr     peek_byte               ; Optional 3rd arg (signed)?
+        cmp     #TOK_COMMA
+        beq     @has_signed
+        lda     #0                      ; Default signed = 0
+        bra     @got_signed
+
+@has_signed:
+        jsr     eval_next_byte_arg      ; Skip comma, evaluate signed (0..1)
+        cmp     #2
+        bcs     bitx_range_err
+@got_signed:
+        sta     arg1                    ; Save signed flag (0 or 1)
+
+        ; Pull mask[3..0] into FP1t and val[3..0] into FP0t
+        ldx     #3
+@pull_mask:
+        pla
+        sta     FP1t,x
+        dex
+        bpl     @pull_mask
+        ldx     #3
+@pull_val:
+        pla
+        sta     FP0t,x
+        dex
+        bpl     @pull_val
+
+        ; Zero mask -> return 0
+        lda     FP1t
+        ora     FP1t+1
+        ora     FP1t+2
+        ora     FP1t+3
+        beq     @ret_zero
+
+        ; Apply mask: FP0t = val & mask
+        ldx     #3
+@and_loop:
+        lda     FP0t,x
+        and     FP1t,x
+        sta     FP0t,x
+        dex
+        bpl     @and_loop
+
+        ; Right-justify: shift FP1t and FP0t right while bit 0 of FP1t is 0
+@rjust:
+        lda     FP1t
+        lsr     a
+        bcs     @rjust_done
+        lsr     FP1t+3
+        ror     FP1t+2
+        ror     FP1t+1
+        ror     FP1t
+        lsr     FP0t+3
+        ror     FP0t+2
+        ror     FP0t+1
+        ror     FP0t
+        bra     @rjust
+
+@rjust_done:
+        stz     FP0s                    ; Default positive result
+        lda     arg1                    ; Sign-extend requested?
+        beq     @to_fp
+
+        ; Find highest non-zero byte of shifted mask FP1t[3..0]
+        ldx     #3
+@find_byte:
+        lda     FP1t,x
+        bne     @found_byte
+        dex
+        bpl     @find_byte
+
+@found_byte:
+        ; Find MSB bit mask (A = $80, $40, ..., $01) in FP1t,x
+        lda     #$80
+@find_msb:
+        bit     FP1t,x
+        bne     @found_msb
+        lsr     a
+        bra     @find_msb
+
+@found_msb:
+        ; Test sign bit in FP0t,x
+        bit     FP0t,x
+        beq     @to_fp                  ; Sign bit clear -> positive!
+
+        ; Negative: set bits above sign bit in byte X, $FF in bytes X+1..3
+        eor     #$FF                    ; Two's complement of single bit A = mask of bits [7..k]
+        inc     a
+        ora     FP0t,x
+        sta     FP0t,x
+        bra     @next_ext
+@ext_hi:
+        lda     #$FF
+        sta     FP0t,x
+@next_ext:
+        inx
+        cpx     #4
+        bcc     @ext_hi
+
+        jsr     negate_significand      ; Convert two's-complement negative to magnitude
+        mva     #$80, FP0s              ; Mark negative
+@to_fp:
+        jmp     int32_to_fp
+
+@ret_zero:
+        jmp     clear_fp0
 
 

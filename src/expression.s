@@ -9,8 +9,7 @@
 .assert Value::number_value = 0, error
 .assert Value::string_value_ptr = 0, error
 
-.assert TOK_ADD = $20, error
-.assert TOK_LEN = $80, error
+.assert TOK_ADD = $10, error
 .assert PR_OPEN_PAREN = TYPE_NUMBER, error
 
 ; Evaluates an expression and leaves the result in FP0 (number) or S0 (string header), with type in expr_type.
@@ -24,16 +23,7 @@ evaluate_expression:
 after_operator:
         jsr     push_operator
 next_expression:
-        jsr     get_byte                        ; Get the next thing
-        cmp     #TOK_ADD                        ; Check for unary op cases
-        beq     next_expression                 ; Unary + does nothing
-        ldx     #PR_UNARY_OP | TOK_UNARY_MINUS
-        cmp     #TOK_SUB
-        beq     @unary_operator
-        ldx     #PR_UNARY_OP | TOK_UNARY_NOT
-        cmp     #TOK_NOT
-        beq     @unary_operator
-        jsr     @dispatch               ; JSR to dispatcher so we can just RTS from handlers
+        jsr     @primary                ; Evaluate primary expression (including unary ops)
         jsr     peek_byte               ; Check if an operator follows
         and     #$F0
         cmp     #TOK_ADD
@@ -44,10 +34,6 @@ next_expression:
         plzp    VAR_NAME_STATE, VAR_NAME_STATE_SIZE         ; Recover the decoded name
         lda     expr_type               ; Return expr_type in A and set flags (Z=1 for number, Z=0 for string)
         rts
-
-@unary_operator:
-        txa                             ; The operator is in X; move it to A
-        bne     after_operator          ; Unconditional
 
 @operator:
         jsr     get_byte                ; Return the operator in A
@@ -62,7 +48,14 @@ next_expression:
         ora     min_precedence          ; OR the precedence value, which process_operators left in min_precedence
         bne     after_operator          ; Unconditional because precedence is never 0
 
-@dispatch:
+@primary:
+        jsr     get_byte                ; Get the next thing
+        cmp     #TOK_ADD                ; Unary + does nothing
+        beq     @primary
+        cmp     #TOK_SUB                ; Unary -
+        beq     @unary_minus
+        cmp     #TOK_NOT                ; Unary NOT
+        beq     @unary_not
         ldy     #TYPE_NUMBER            ; Default expr_type to TYPE_NUMBER (0)
         sty     expr_type
         cmp     #TOK_LPAREN
@@ -78,6 +71,15 @@ next_expression:
         jsr     dispatch_function
         inc     line_pos                ; Skip ')'
         rts
+
+@unary_minus:
+        jsr     @primary                ; Evaluate operand
+        jsr     require_number
+        jmp     fneg
+
+@unary_not:
+        jsr     @primary                ; Evaluate operand
+        jmp     unary_op_not
 
 evaluate_paren:
         jsr     evaluate_expression     ; Evaluate the subexpression; it pushes its own open paren
@@ -98,8 +100,7 @@ raise_format_error:
 evaluate_string:
         jsr     get_byte                ; A = length, line_pos now points to first character
         jsr     string_alloc_for_copy   ; Allocates on heap, sets dst_ptr = string_ptr + 1
-        mvax    string_ptr, S0          ; S0 = string header pointer
-        inc     expr_type               ; TYPE_STRING
+        jsr     epilog_set_string       ; Set S0 = string_ptr and expr_type = TYPE_STRING
         lda     line_ptr                ; Calculate source address: line_ptr + line_pos
         clc
         adc     line_pos
@@ -137,10 +138,11 @@ operator_precedence_table:
         .byte   PR_ADD                  ; +, -
         .byte   PR_MUL                  ; *, /
         .byte   PR_POW                  ; ^, &
-        .byte   PR_RELATIONAL           ; =, <>
-        .byte   PR_RELATIONAL           ; <=, <
-        .byte   PR_RELATIONAL           ; >=, >
+        .byte   PR_RELATIONAL           ; =, <
+        .byte   PR_RELATIONAL           ; >, <>
+        .byte   PR_RELATIONAL           ; <=, >=
         .byte   PR_LOGICAL              ; AND, OR
+        .byte   PR_SHIFT                ; <<, >>
 
 ; Evaluate a number of arguments. The argument list will either end in a 0 (as in a series of arguments for a
 ; statement) or in a close paren (as in a DIM statement, array reference, or function call).
@@ -210,32 +212,26 @@ op_concat:
         bne     @type_ok
         jmp     raise_type_mismatch
 @type_ok:
-        jsr     push_string_s0          ; Push right operand for GC safety
-        lday    S0                      ; Right string header
-        jsr     load_s1                 ; Convert to data pointer in S1, A = right length
+        jsr     load_stack_string_ptr   ; X is already stack_pos -> LHS header in AY
+        jsr     deref_src               ; A = left length (leaves S0 intact)
         sta     E
-        ldx     stack_pos               ; Get stack pointer
+        jsr     push_string             ; Push RHS header (S0) for GC safety
+        jsr     deref_s0_src            ; A = right length (handles NULL)
+        clc
+        adc     E                       ; Total length = right + left
+        bcs     expr_out_of_range
+        jsr     string_alloc_for_copy   ; Allocate result; dst_ptr = new string data
+        ldx     stack_pos               ; Peek post-GC LHS header (below RHS on stack)
         lda     stack+.sizeof(Value)+Value::string_value_ptr,x
         ldy     stack+.sizeof(Value)+Value::string_value_ptr+1,x
-        jsr     load_s0                 ; Convert to data pointer in S0, A = left length
-        sta     D
-        clc
-        adc     E                       ; Total length = D + E
-        bcs     @out_of_range
-        jsr     string_alloc_for_copy
-        ldax    S0                      ; Copy S0 to dst_ptr
-        ldy     D
-        jsr     copy_y_from
-        ldax    S1                      ; Copy S1
-        ldy     E
-        jsr     copy_y_from
-        lda     #2 * .sizeof(Value)
-        jsr     stack_free              ; Pop both strings from the stack
-        mvax    string_ptr, S0
-        mva     #TYPE_STRING, expr_type
-        rts
+        jsr     deref_src               ; src_ptr = relocated LHS data, A = left length
+        jsr     copy_a                  ; Copy LHS to dst_ptr (advances dst_ptr)
+        jsr     pop_string_src          ; Pop post-GC RHS -> src_ptr = RHS data, A = right length
+        jsr     copy_a                  ; Copy RHS to dst_ptr
+        jsr     stack_free_value        ; Pop LHS
+        jmp     epilog_set_string
 
-@out_of_range:
+expr_out_of_range:
         jmp     raise_out_of_range
 
 op_eq:
@@ -280,6 +276,34 @@ unary_op_not:
         beq     set_value_1             ; Zero -> 1
         bne     set_value_0             ; Non-zero -> 0
 
+op_shr:
+        jsr     fneg                    ; Right shift is left shift by -n
+op_shl:
+        jsr     require_number          ; Verify right operand is numeric
+        jsr     truncate_fp_to_int      ; Convert shift count to signed 16-bit int in AX
+        stax    DE                      ; Save shift count in DE
+        jsr     pop_fp0                 ; Pop left operand into FP0 (verifies numeric)
+        lda     FP0e                    ; Left operand is 0?
+        beq     @done                   ; 0 << n = 0
+        clc
+        adc     D                       ; Add low byte of signed shift count
+        sta     FP0e
+        lda     #0                      ; Compute high byte: 0 + E + carry
+        adc     E
+        bmi     @underflow              ; Negative high byte -> underflow
+        bne     expr_out_of_range       ; Positive high byte -> overflow (> 255)
+        lda     FP0e                    ; Exponent 0 is reserved for zero -> underflow
+        beq     @underflow
+        jmp     floor                   ; Floor fractional bits
+
+@underflow:
+        bit     FP0s                    ; Positive underflows to 0; negative to -1
+        bpl     set_value_0
+        jsr     load_one_fp0
+        jmp     fneg
+@done:
+        rts
+
 compare_num_values:
         jsr     load_fp1
         jsr     swap_fp0_fp1
@@ -293,9 +317,9 @@ compare_num_values:
 
 compare_string_values:
         lday    S0                      ; Right string header pointer
-        jsr     load_s1                 ; Convert to data pointer in S1, A = right string length
+        jsr     deref_dst               ; Convert to data pointer in dst_ptr, A = right string length
         sta     E                       ; Length of second string in E
-        jsr     pop_string_s0           ; Get first string from stack into S0
+        jsr     pop_string_src          ; Get first string from stack into src_ptr
         sta     D                       ; Length of first string in D
         cmp     E                       ; Compare first string length to second
         bcc     @use_first_string_length
@@ -307,8 +331,8 @@ compare_string_values:
         iny
         cpy     B                       ; Out of characters?
         beq     @compare_lengths        ; Yes
-        lda     (S0),y                  ; Compare the next character
-        cmp     (S1),y
+        lda     (src_ptr),y             ; Compare the next character
+        cmp     (dst_ptr),y
         beq     @next_character
         rts                             ; Return with the flags from the comparison
 
@@ -389,10 +413,6 @@ op_add:
         lda     #>(fadd-1)
         bne     call_binary_operator
 
-unary_op_minus:
-        jsr     require_number
-        jmp     fneg
-
 ; Push the value in FP0 onto the value stack.
 ; FP0 = the value to push
 ; DE SAFE
@@ -427,27 +447,16 @@ pop_fp0:
         ldy     #>stack                 ; Stack page
         jmp     load_fp0                ; Load value into FP0
 
-; Pushes the string referenced by string_ptr onto the stack. This works because this function is only called after
-; we have generated a new string.
-; DE SAFE
-
 ; Pushes the pending value (FP0 or S0 based on expr_type) onto the value stack.
 push_pending:
         lda     expr_type
         beq     push_fp0
-        bne     push_string_s0
+        bne     push_string
 
-; Pushes the string referenced by string_ptr onto the stack. This works because this function is only called after
-; we have generated a new string.
-; S0 is updated to string_ptr.
+; Pushes the string header in S0 onto the value stack.
 ; DE SAFE
 
 push_string:
-        mvax    string_ptr, S0
-
-; Fall through
-
-push_string_s0:
         jsr     stack_alloc_value
         tay
         lda     #TYPE_STRING            ; Assign the string type
@@ -458,18 +467,30 @@ push_string_s0:
         sta     stack+Value::string_value_ptr+1,y   ; Carry still clear for return
         rts
 
-pop_string_s0:
+pop_string_src:
         jsr     pop_string
-        jmp     load_s0
+        jmp     deref_src
 
 ; Pops the string value from the stack and returns the address in AY.
 ; BC SAFE, DE SAFE
 
 pop_string:
         lda     #TYPE_STRING            ; Make sure it's a string
-        jsr     stack_free_value_with_type          ; Even if it's not a string, load the address unconditionally
-        lda     stack+Value::string_value_ptr,x     ; Return with address in AX
-        ldy     stack+Value::string_value_ptr+1,x   
+        jsr     stack_free_value_with_type
+        bcc     load_stack_string_ptr   ; Unconditional (C=0 from stack_free_value)
+
+; Peeks the string value on top of the stack without popping it so it stays
+; rooted across string allocations. Returns the header address in AY.
+; BC SAFE, DE SAFE
+
+peek_string:
+        ldx     stack_pos
+        lda     #TYPE_STRING            ; Make sure it's a string
+        cmp     stack+Value::type,x
+        bne     raise_type_mismatch
+load_stack_string_ptr:
+        lda     stack+Value::string_value_ptr,x     ; Return with address in AY
+        ldy     stack+Value::string_value_ptr+1,x
         rts
 
 ; Allocate space on the stack by moving the stack pointer down by some number of bytes.
@@ -514,6 +535,12 @@ stack_free_value_with_type:
 raise_type_mismatch:
         raise   ERR_TYPE_MISMATCH       ; Not the expected type
 
+; Evaluates an expression and raises a type mismatch error unless it is TYPE_NUMBER.
+; Returns with A=0 and Z set.
+
+evaluate_numeric_expression:
+        jsr     evaluate_expression
+
 ; Raises a type mismatch error unless expr_type is TYPE_NUMBER. Returns with A=0 and Z set.
 
 require_number:
@@ -545,8 +572,7 @@ finish_logical_op:
         jmp     int_to_fp
 
 set_up_logical_op:
-        lda     expr_type
-        bne     raise_type_mismatch
+        jsr     require_number
         jsr     truncate_fp_to_int      ; FP0 right operand -> int in AX
         stax    DE                      ; Store returned value in DE
         jsr     pop_fp0                 ; Left operand -> FP0
@@ -567,12 +593,12 @@ operator_vectors_l:
         .byte   <(op_ge-1)
         .byte   <(op_and-1)
         .byte   <(op_or-1)
-        .byte   <(unary_op_minus-1)
-        .byte   <(unary_op_not-1)
+        .byte   <(op_shl-1)
+        .byte   <(op_shr-1)
 
 operator_count = * - operator_vectors_l
 
-; We can only handle 16 operators (14 binary + 2 unary).
+; We can only handle 16 operators.
 .assert operator_count <= 16, error
 
 operator_vectors_h:
@@ -590,7 +616,7 @@ operator_vectors_h:
         .byte   >(op_ge-1)
         .byte   >(op_and-1)
         .byte   >(op_or-1)
-        .byte   >(unary_op_minus-1)
-        .byte   >(unary_op_not-1)
+        .byte   >(op_shl-1)
+        .byte   >(op_shr-1)
 
 .assert (* - operator_vectors_h) = operator_count, error

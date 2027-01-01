@@ -62,12 +62,13 @@ match_name_y:
 
 lookup_name:
         stax    next_name_ptr           ; This will be copied into name_ptr
-        sty     name_index              ; Track the index in name_index
+        iny                             ; Loop Y+1 times (supports indices 0..255)
+        sty     name_index              ; Track remaining entries in name_index
 @next:
         jsr     advance_name_ptr        ; Advance to the next entry
         bcs     @done                   ; Reached end of table
         dec     name_index
-        bpl     @next                   ; If index >= 0 then continue (this limits name table to 128 entries)
+        bne     @next                   ; Continue until name_index reaches 0
 @done:
         rts                             ; Will return with carry clear on success
 
@@ -187,12 +188,7 @@ find_or_add_variable:
         rts
 
 @array:
-        jsr     evaluate_argument_list  ; Evaluate the array arguments: arity $FF is still in A
-        inc     line_pos                ; Skip ')'
-        eor     #$FF                    ; A is now arity of array reference
-        sta     arity
-        ldax    array_name_table_ptr
-        jsr     find_name               ; Look for an array with this name
+        jsr     find_array              ; Evaluate subscripts (A = $FF) and look up array
         bcc     find_array_element
         mva     arity, D                ; Do DIM var(10, 10, ..., 10); D counts down arity
         jsr     load_ten_fp0            ; Set FP0 to 10
@@ -436,30 +432,41 @@ copy_name:
 
 ; Multiply the 16-bit operand in array_element_size with the 16-bit operand in AX. Returns the result in AX.
 ; Returns carry clear on success or carry set if the result overflowed.
-; Y SAFE, BC SAFE, DE SAFE (but uses S0 and S1)
+; Y SAFE, BC SAFE, DE SAFE (uses FPX as scratch space)
 
 imul_16:
-        stax    S1                      ; Hold operand in S1
+        stax    FPX+2                   ; Hold operand in FPX+2
         ldx     #16                     ; Number of shift operations
-        mva     #0, S0                  ; Accumulate product in S0
-        sta     S0+1
+        mva     #0, FPX                 ; Accumulate product in FPX
+        sta     FPX+1
 @next:
-        asl     S0
-        rol     S0+1
+        asl     FPX
+        rol     FPX+1
         bcs     @overflow               ; Product overflowed
-        asl     S1
-        rol     S1+1
+        asl     FPX+2
+        rol     FPX+3
         bcc     @skip_add
         clc
-        lda     S0
+        lda     FPX
         adc     array_element_size
-        sta     S0
-        lda     S0+1
+        sta     FPX
+        lda     FPX+1
         adc     array_element_size+1
-        sta     S0+1
+        sta     FPX+1
 @skip_add:
         dex
         bne     @next
-        ldax    S0
+        ldax    FPX
 @overflow:
         rts
+
+; Evaluates array subscript or dimension list (A = $FF on entry) and looks up the array in array_name_table_ptr.
+; Returns C=0 if found (name_ptr set), C=1 if not found.
+
+find_array:
+        jsr     evaluate_argument_list  ; Evaluate the array arguments: arity $FF is still in A
+        inc     line_pos                ; Skip ')'
+        eor     #$FF                    ; A is now arity of array reference
+        sta     arity
+        ldax    array_name_table_ptr
+        jmp     find_name               ; Look for an array with this name

@@ -6,6 +6,8 @@
 
 buffer:         .res 256
 line_buffer:    .res 256
+stack:          .res PRIMARY_STACK_SIZE
+op_stack:       .res OP_STACK_SIZE
 
 .segment "ONCE"     
 
@@ -18,7 +20,7 @@ palette_filename:
 palette_filename_len = * - palette_filename
 
 console_filename:
-        .byte   "C:"
+        .byte   "T:"
 console_filename_len = * - console_filename
 
 initialize_target:        
@@ -27,9 +29,6 @@ initialize_target:
         sta     stack_pos
         lda     #OP_STACK_SIZE
         sta     op_stack_pos
-
-        ; Set HIMEM to top of RAM
-        mvax    #$A000, himem_ptr
 
         jmp     @start_init
 
@@ -70,24 +69,21 @@ initialize_target:
         jmp     @init_fail
 @open_palette_ok:
 
-        mva     #$B0, BANK_SELECT_A     ; Window A ($A000-$AFFF) -> Palette RAM ($B0800-$B0FFF)
+        mva     #$B0, BANK_SELECT_D     ; Window D ($D000-$DFFF) -> Palette RAM ($B0800-$B0FFF)
 
-        ; Duplicate Palette 0 to Palette 1 ($AA00), Palette 2 ($AC00), Palette 3 ($AE00)
+        ; Duplicate Palette 0 to Palette 1 ($DA00), Palette 2 ($DC00), Palette 3 ($DE00)
         ldx     #0
 @dup_pal:
-        lda     $A800, x
-        sta     $AA00, x
-        sta     $AC00, x
-        sta     $AE00, x
-        lda     $A900, x
-        sta     $AB00, x
-        sta     $AD00, x
-        sta     $AF00, x
+        lda     $D800, x
+        sta     $DA00, x
+        sta     $DC00, x
+        sta     $DE00, x
+        lda     $D900, x
+        sta     $DB00, x
+        sta     $DD00, x
+        sta     $DF00, x
         inx
         bne     @dup_pal
-
-        ; Restore BANK_SELECT_A = 0
-        stz     BANK_SELECT_A
 
         ; -------------------------------------------------------------------
         ; 3. Initialize text graphics mode (80x25 text on Layer 2, GRMODE 0)
@@ -103,15 +99,12 @@ initialize_target:
         stz     channel
         stz     default_channel
 
+        ; Reset OS default device to A: (BASIC.PRG was EXEC'd from B:)
+        mva     #'A', DEFAULT_DEVICE
+
         ; -------------------------------------------------------------------
         ; 5. Display startup banner to screen
         ; -------------------------------------------------------------------
         jmp     display_startup_banner
-
-.bss
-
-.align 256
-stack:          .res PRIMARY_STACK_SIZE
-op_stack:       .res OP_STACK_SIZE
 
 .code

@@ -2,8 +2,6 @@
 ;
 ; SPDX-License-Identifier: MIT
 
-enable_trig_functions = 1
-
 .include "ac6502.inc"
 .include "basic.s"
 .include "main.s"

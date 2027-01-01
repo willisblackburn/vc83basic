@@ -10,4 +10,5 @@ initialize_target = initialize_target_apple2
 .include "apple2_startup.s"
 .include "apple2_reset.s"
 .include "apple2_init.s"
+.include "apple2_extension.s"
 .include "apple2_io.s"

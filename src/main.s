@@ -25,6 +25,15 @@ on_raise:
         plsta   C
         ldy     #1                      ; The error byte follows the JSR instruction
         lda     (BC),y
+        ldx     parse_catch_sp          ; Caught by try_parse_line?
+        beq     @uncaught
+        txs                             ; Restore caller stack frame
+        ldx     #0
+        stx     parse_catch_sp
+        sec
+        rts
+
+@uncaught:
         ldx     #$FF                    ; Reset the stack pointer
         txs
         tax                             ; Update flags for new program state since STA won't do it
@@ -38,7 +47,7 @@ on_raise:
         bmi     handle_error
         lday    #ready_message
         jsr     print_string
-        beq     nl_get_command          ; Unconditional: print_s0 leaves Z=1
+        beq     nl_get_command          ; Unconditional: print_src leaves Z=1
 
 ; Program is running; set line_ptr and line_pos to next statement and execute it.
 ; If the next statement is the end of the line, then go to the next statement. This is the *only* place where we
@@ -74,11 +83,11 @@ handle_error:
         tay
         ldax    #error_message_table
         jsr     lookup_name
-        mvaa    name_ptr, S0
+        mvaa    name_ptr, src_ptr
         sec
         lda     next_name_ptr
         sbc     name_ptr
-        jsr     print_s0
+        jsr     print_src
         ldy     #Line::number+1         ; Print line number if >= 0, else we're in immediate mode
         lda     (line_ptr),y
         bmi     nl_get_command
@@ -114,6 +123,7 @@ immediate_mode:
         tax
         lda     #0                      ; Set next_line_offset of subsequent line to 0 to signal end of execution
         sta     line_buffer,x
+        invoke_if_defined extension_before_immediate
 
 raise_ps_running:
         raise   PS_RUNNING

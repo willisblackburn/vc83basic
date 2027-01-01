@@ -135,32 +135,30 @@ SC_CMD              := $9002             ; Serial card (R6551AP) command registe
 SC_CMD_RX_READY     = $09                ; No parity/echo, RTSB low, RX interrupts on
 
 ; --- BASIC extension tokens and macros ---
-TOK_CLS     = $60
-TOK_LOCATE  = $61
-TOK_COLOR   = $62
-TOK_SOUND   = $63
-TOK_VOL     = $64
-TOK_PAUSE   = $65
-TOK_WAIT    = $66
-TOK_TIME    = $67
-TOK_DATE    = $68
-TOK_SETTIME = $69
-TOK_SETDATE = $6A
-TOK_NVRAM_W = $6B
-TOK_BANK    = $6C
-TOK_MEM     = $6D
-TOK_SYS     = $6E
+TOK_CLS     = $80
+TOK_LOCATE  = $81
+TOK_COLOR   = $82
+TOK_SOUND   = $83
+TOK_VOL     = $84
+TOK_PAUSE   = $85
+TOK_WAIT    = $86
+TOK_TIME    = $87
+TOK_DATE    = $88
+TOK_SETTIME = $89
+TOK_SETDATE = $8A
+TOK_NVRAM_W = $8B
+TOK_BANK    = $8C
+TOK_MEM     = $8D
+TOK_SYS     = $8E
+TOK_JOY     = $8F
+TOK_NVRAM_F = $90
 
-; The core pads its functions to an even count, so with trig functions on they
-; end at $99 (ATN is $98) and extension functions start at $9A.
 ; NVRAM is both a statement and a function, as in the BIOS's own BASIC.  The
 ; lexer takes the first keyword that matches, so NVRAM always lexes as
 ; TOK_NVRAM_W: the parser accepts that token in an expression, and
 ; extension_function_token turns it into TOK_NVRAM_F when it is evaluated.
-TOK_JOY     = $9A
-TOK_NVRAM_F = $9B
 
-.macro extension_statement_keywords
+.macro extension_keywords
 :       name_table_entry "CLS"
 :       name_table_entry "LOCATE"
 :       name_table_entry "COLOR"
@@ -176,11 +174,6 @@ TOK_NVRAM_F = $9B
 :       name_table_entry "BANK"
 :       name_table_entry "MEM"
 :       name_table_entry "SYS"
-:       name_table_entry ""             ; Padding for even statement count
-.endmacro
-
-
-.macro extension_function_keywords
 :       name_table_entry "JOY"
 :       name_table_entry "NVRAM"
 .endmacro
@@ -223,14 +216,15 @@ pvm_arg_4:
 .endmacro
 
 .macro extension_function_token
-        .local  not_nvram
-        cmp     #TOK_NVRAM_W            ; Leaves C set: every token that gets here is >= TOK_NVRAM_W
-        bne     not_nvram
+        .local  @not_nvram
+        cmp     #TOK_NVRAM_W
+        bne     @not_nvram
         lda     #TOK_NVRAM_F
-not_nvram:
+@not_nvram:
+        sec                             ; dispatch_function needs C set; CMP clears it for the core functions
 .endmacro
 
-.macro extension_statement_vectors_l
+.macro extension_vectors_l
         .byte   <(exec_cls-1)
         .byte   <(exec_locate-1)
         .byte   <(exec_color-1)
@@ -246,10 +240,11 @@ not_nvram:
         .byte   <(exec_bank-1)
         .byte   <(exec_mem-1)
         .byte   <(exec_sys-1)
-        .byte   0
+        .byte   <(fun_joy-1)
+        .byte   <(fun_nvram-1)
 .endmacro
 
-.macro extension_statement_vectors_h
+.macro extension_vectors_h
         .byte   >(exec_cls-1)
         .byte   >(exec_locate-1)
         .byte   >(exec_color-1)
@@ -265,30 +260,18 @@ not_nvram:
         .byte   >(exec_bank-1)
         .byte   >(exec_mem-1)
         .byte   >(exec_sys-1)
-        .byte   0
-.endmacro
-
-.macro extension_statement_flags
-        .byte   0 | (PROLOG_POP_INT << 4)                               ; CLS, LOCATE
-        .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)                  ; COLOR, SOUND
-        .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)                  ; VOL, PAUSE
-        .byte   PROLOG_POP_INT | (0 << 4)                               ; WAIT, TIME
-        .byte   0 | (PROLOG_POP_INT << 4)                               ; DATE, SETTIME
-        .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)                  ; SETDATE, NVRAM
-        .byte   PROLOG_POP_INT | (0 << 4)                               ; BANK, MEM
-        .byte   PROLOG_POP_INT | (0 << 4)                               ; SYS, padding
-.endmacro
-
-.macro extension_function_vectors_l
-        .byte   <(fun_joy-1)
-        .byte   <(fun_nvram-1)
-.endmacro
-
-.macro extension_function_vectors_h
         .byte   >(fun_joy-1)
         .byte   >(fun_nvram-1)
 .endmacro
 
-.macro extension_function_flags
-        .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4) ; JOY, NVRAM
+.macro extension_flags
+        .byte   0 | (PROLOG_POP_INT << 4)                                       ; CLS, LOCATE
+        .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)                          ; COLOR, SOUND
+        .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)                          ; VOL, PAUSE
+        .byte   PROLOG_POP_INT | (0 << 4)                                       ; WAIT, TIME
+        .byte   0 | (PROLOG_POP_INT << 4)                                       ; DATE, SETTIME
+        .byte   PROLOG_POP_INT | (PROLOG_POP_INT << 4)                          ; SETDATE, NVRAM
+        .byte   PROLOG_POP_INT | (0 << 4)                                       ; BANK, MEM
+        .byte   PROLOG_POP_INT | ((PROLOG_POP_INT | EPILOG_PUSH_INT) << 4)      ; SYS, JOY
+        .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | (0 << 4)                   ; NVRAM + padding
 .endmacro

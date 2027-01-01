@@ -36,7 +36,7 @@ raise_io_error:
 
 
 ; SAVE {name}
-; PROLOG_POP_STRING has already evaluated the filename and loaded S0!
+; PROLOG_POP_STRING has already evaluated the filename and dereferenced it into src_ptr!
 
 exec_save:
         jsr     save
@@ -44,7 +44,7 @@ exec_save:
         rts
 
 ; LOAD {name}
-; PROLOG_POP_STRING has already evaluated the filename and loaded S0!
+; PROLOG_POP_STRING has already evaluated the filename and dereferenced it into src_ptr!
 
 exec_load:
         ldy     #Line::next_line_offset

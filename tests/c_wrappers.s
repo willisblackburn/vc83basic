@@ -40,6 +40,7 @@ exception_handler: .res 2
 
 .export _buffer = buffer
 .export _line_buffer = line_buffer
+.export _channel_fds = channel_fds
 
 .export _pvm_statement = pvm_statement;
 .export _pvm_expression = pvm_expression;
@@ -82,6 +83,8 @@ set_err:
 
 install_exception_handler:
         tay                             ; Remember the value of A; will be restored before returning
+        lda     #0
+        sta     parse_catch_sp          ; Ensure startwrap catches exceptions when initialize_program wasn't run
         plstaa  exception_handler       ; Remember return address of this function as the exception handler
         tsx
         stx     on_raise_sp             ; Remember the stack pointer after popping the address
@@ -93,6 +96,14 @@ on_raise:
         plsta   C
         ldy     #1                      ; The error byte follows the JSR instruction
         lda     (BC),y
+        ldx     parse_catch_sp          ; Is try_parse_line catching parse errors?
+        beq     @uncaught               ; No: unwind to startwrap handler
+        txs                             ; Restore SP saved by try_parse_line
+        ldx     #0
+        stx     parse_catch_sp
+        sec                             ; Return C=1 and error code in A
+        rts
+@uncaught:
         tay                             ; Save the exception value
         sec                             ; Signal this was caused by raise invocation
 on_raise_2:
@@ -372,6 +383,15 @@ _list_line:
 .export _list_line
         jmp     list_line
 
+_list_line_no_num:
+.export _list_line_no_num
+        jmp     list_line_no_num
+
+_exec_list:
+.export _exec_list
+        startwrap
+        jmp     exec_list
+
 ; name.s
 
 _clear_memory:
@@ -436,10 +456,39 @@ _parse_line:
         startwrap
         jmp     parse_line
 
+_try_parse_line:
+.export _try_parse_line
+        jsr     try_parse_line
+        sta     _A                      ; Save A (error code on C=1)
+        ldx     #0
+        bcs     @err
+        stx     _X                      ; _X = 0 (carry clear)
+        txa                             ; Return 0 in A and _err
+        sta     _err
+        rts
+@err:
+        lda     #1
+        sta     _X                      ; _X = 1 (carry set)
+        lda     _A                      ; Return error code in A and _err
+        sta     _err
+        rts
+
 _parse_pvm:
 .export _parse_pvm
         startwrap
         jmp     parse_pvm
+
+_match_token:
+.export _match_token
+        jsr     match_token
+        beq     @matched
+        lda     #0
+        tax
+        rts
+@matched:
+        lda     #1
+        ldx     #0
+        rts
 
 ; program.s
 
@@ -469,6 +518,11 @@ _insert_or_update_line:
         startwrap
         jmp     insert_or_update_line
 
+_insert_line_at:
+.export _insert_line_at
+        startwrap
+        jmp     insert_line_at
+
 _grow:
 .export _grow
         startwrap
@@ -487,17 +541,21 @@ _shrink:
 
 ; string.s
 
-_load_s0:
-.export _load_s0
-        stx     B                       ; Move argument in AX to AY
-        ldy     B
-        jmp     load_s0
+_deref_s0_src:
+.export _deref_s0_src
+        jmp     deref_s0_src
 
-_load_s1:
-.export _load_s1
+_deref_src:
+.export _deref_src
         stx     B                       ; Move argument in AX to AY
         ldy     B
-        jmp     load_s1
+        jmp     deref_src
+
+_deref_dst:
+.export _deref_dst
+        stx     B                       ; Move argument in AX to AY
+        ldy     B
+        jmp     deref_dst
 
 _read_string:
 .export _read_string

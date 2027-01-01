@@ -17,13 +17,13 @@ exec_print:
         beq     @tab
         jsr     evaluate_expression     ; Leaves value in FP0 or S0, type in A
         beq     @print_num
-        lday    S0
-        jsr     print_string
-        beq     @loop                   ; Unconditional: Z=1 from print_s0
+        jsr     deref_s0_src
+        jsr     print_src
+        beq     @loop                   ; Unconditional: Z=1 from print_src
 
 @print_num:
         jsr     print_number            ; Print the number (already in FP0)
-        beq     @loop                   ; Unconditional: Z=1 from print_s0
+        beq     @loop                   ; Unconditional: Z=1 from print_src
 
 @tab:
         jsr     tab
@@ -51,17 +51,17 @@ print_buffer:
 ; Prints the string pointed to by AY to standard output.
 
 print_string:
-        jsr     load_s0                 ; Get string address into S0 and length into A
-print_s0:
+        jsr     deref_src               ; Get string address into src_ptr and length into A
+print_src:
         sta     B                       ; Save length in B
         beq     @done
 @loop:
         ldy     #0
-        lda     (S0),y                  ; Load next character
+        lda     (src_ptr),y             ; Load next character
         jsr     putch
-        inc     S0                      ; Advance S0 pointer
+        inc     src_ptr                 ; Advance src_ptr pointer
         bne     @no_inc
-        inc     S0+1
+        inc     src_ptr+1
 @no_inc:
         dec     B
         bne     @loop

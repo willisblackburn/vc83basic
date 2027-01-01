@@ -2,20 +2,24 @@
 ;
 ; SPDX-License-Identifier: MIT
 
-; Loads a string into one of the two S registers.
-; Returns length in A and a pointer to the string data in the selected S register: either S0 for load_s0, or S1
-; for load_s1.
-; AY = a pointer to the string to load
+; Dereferences a string header pointer into a zero-page data pointer (src_ptr or dst_ptr).
+; Stores header pointer in BC, data pointer (header + 1) in target ZP pointer, and returns length in A (0 for NULL).
+; Shortcuts:
+;   deref_s0_src: dereferences S0 (last evaluated string) into src_ptr
+;   deref_src:    dereferences AY into src_ptr
+;   deref_dst:    dereferences AY into dst_ptr
 ; DE SAFE
 
-load_s1:
-        ldx     #S1
-        bne     load_s        
+deref_s0_src:
+        lday    S0
+deref_src:
+        ldx     #src_ptr
+        bne     deref                   ; Unconditional (src_ptr is non-zero ZP address)
 
-load_s0:
-        ldx     #S0
-load_s:
-        stay    BC                      ; BC is a temporary pointer
+deref_dst:
+        ldx     #dst_ptr
+deref:
+        stay    BC                      ; BC is a temporary header pointer
         sty     1,x                     ; Store high byte of string address
         tay                             ; Move low byte into Y since I'm about to clobber A
         ora     C                       ; Check for null
@@ -96,6 +100,7 @@ read_string_2:
         txa                             ; Length
         eor     #$FF                    ; Invert bits to produce 255 - length
         sta     (BC),y                  ; Store it
+        mvax    string_ptr, S0          ; Publish string header in S0 (preserves C=0)
         ldy     D                       ; Return read position in Y
         rts                             ; Carry guaranteed to be clear by ADC
 
@@ -108,15 +113,14 @@ raise_out_of_memory:
 ; DE SAFE
 
 string_alloc_for_copy:
-        jsr     string_alloc            ; Returns string address in AY
-        ldx     #dst_ptr
-        jsr     load_s                  ; load_s can load any ZP pointer, not just S0 and S1
+        jsr     string_alloc            ; Returns string_ptr in AY
+        jsr     deref_dst               ; dst_ptr = string_ptr + 1, A = length
         tay
         rts
 
 ; Allocates a new string on the string heap.
 ; A = the length of the new string (not including length byte)
-; Returns the address of the new string in string_ptr and in AY (to make it easy to pass to load_s0/s1).
+; Returns the address of the new string in string_ptr and in AY (to make it easy to pass to deref_src/deref_dst).
 ; BC SAFE (if compact not called), DE SAFE
 
 string_alloc:
@@ -426,8 +430,7 @@ phase_5_relocate_string:
 
         txa
         eor     #$FF
-        clc
-        adc     src_ptr                 ; Conceptually this is: SEC, LDA src_ptr, SBC X, if carry clear DEC high byte
+        adc     src_ptr                 ; C=0 from CMP #$FF; compute src_ptr - X - 1
         sta     src_ptr
         bcs     @skip_dec
         dec     src_ptr+1
