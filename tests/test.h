@@ -14,7 +14,6 @@
 #include <stdlib.h>
 
 #define enable_io_channels 1
-#define enable_trig_functions 1
 
 #include "../src/constants.h"
 

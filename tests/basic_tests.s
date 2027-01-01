@@ -3,7 +3,6 @@
 ; SPDX-License-Identifier: MIT
 
 enable_io_channels = 1
-enable_trig_functions = 1
 
 .include "sim6502.inc"
 .include "basic.s"

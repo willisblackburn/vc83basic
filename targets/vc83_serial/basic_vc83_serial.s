@@ -2,7 +2,6 @@
 ;
 ; SPDX-License-Identifier: MIT
 
-enable_trig_functions = 1
 enable_io_channels    = 1
 
 .include "vc83_serial.inc"

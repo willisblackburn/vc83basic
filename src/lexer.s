@@ -141,12 +141,10 @@ KEYWORD_CORE_OFFSET = keyword_counter
 :       name_table_entry "MID$"
 :       name_table_entry "FRE"
 :       name_table_entry "INKEY$"
-.ifdef enable_trig_functions
 :       name_table_entry "SIN"
 :       name_table_entry "COS"
 :       name_table_entry "TAN"
 :       name_table_entry "ATN"
-.endif
 ; $80..$FF: Extension statements and functions (pad core to $80 only when extensions exist)
 .if .definedmacro(extension_keywords)
         .repeat 64 - (keyword_counter - KEYWORD_CORE_OFFSET)

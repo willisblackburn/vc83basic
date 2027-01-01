@@ -53,7 +53,7 @@ make run
 ```
 
 ### Apple II
-The file `build/basic_apple2` is an [AppleSingle](https://nulib.com/library/AppleSingle_AppleDouble.pdf)-format executable targeting standard 48K RAM. To run it:
+The file `build/basic_apple2` is an [AppleSingle](https://nulib.com/library/AppleSingle_AppleDouble.pdf)-format executable that runs from main RAM (`$0803`), providing the same BASIC and Apple II extension features as `build/basic_apple2_lc` while leaving the Language Card free (for example, for ProDOS or other software). To run it:
 1.  Create an Apple II disk image (DOS 3.3). You can use a tool like [AppleCommander](https://applecommander.github.io/):
     ```bash
     java -jar ac.jar -dos140 basic.dsk
@@ -172,7 +172,7 @@ VC83 BASIC uses a custom 5-byte (40-bit) floating point format documented in `sr
 *   **Operations**:
     *   **Unary functions** (e.g., `SQR`, `LOG`, `fneg`, `floor`, `round`) operate directly on `FP0`.
     *   **Binary functions** (e.g., `fadd`, `fsub`, `fmul`, `fdiv`, `fcmp`) operate on `FP0` and `FP1`. Wrapper routines also accept the address of a memory operand in `AY` and load it into `FP1`.
-    *   **Transcendental functions**: Trigonometric (`SIN`, `COS`, `TAN`, `ATN`), logarithmic (`LOG`), exponential (`EXP`), and power (`^`) functions are computed using Chebyshev polynomials and Taylor series via Horner's method (`fpoly` and `fpoly_odd`). Note: Trigonometric functions are omitted from the standalone 8K `apple2` target to fit in 8K, but are included in extended targets (`apple2_lc`, `atari`, `ac6502`).
+    *   **Transcendental functions**: Trigonometric (`SIN`, `COS`, `TAN`, `ATN`), logarithmic (`LOG`), exponential (`EXP`), and power (`^`) functions are computed using Chebyshev polynomials and Taylor series via Horner's method (`fpoly` and `fpoly_odd`).
 
 The floating point system does not support subnormal values, NaN, or infinity.
 
@@ -210,7 +210,7 @@ However, VC83 BASIC is currently slower than Microsoft BASIC. This is an active 
 
 ## What's missing?
 
-The core interpreter is designed to fit into an 8K footprint (under 8,192 bytes, as demonstrated by the proof-of-concept `apple2` target, which omits trigonometric functions to fit). Keeping the core down to 8K leaves ample headroom for platforms to extend the language—adding full trig, channel-based I/O, graphics, and sound—within 10K, 12K, or 16K ROM or Language Card configurations (as seen in `apple2_lc`, `atari`, and `ac6502`).
+The `apple2_lc` target is constrained to fit within the 10K (`$2800` bytes) Apple II Language Card region (`$D000`–`$F7FF`), leaving headroom for platform extensions—channel-based I/O, graphics, and sound—within 10K, 12K, or 16K ROM or Language Card configurations across platforms (`apple2_lc`, `atari`, and `ac6502`).
 
 VC83 BASIC does not support `DEF FN` or `ON ERROR`. Let me know if these are important.
 
@@ -227,7 +227,7 @@ To add support for a new hardware platform:
     *   **Dispatch vectors**: `extension_statement_vectors_l/h`, `extension_function_vectors_l/h`
     *   **Dispatch flags**: `extension_statement_flags`, `extension_function_flags` using `PROLOG_*` (`PROLOG_NONE`, `PROLOG_POP_FP`, `PROLOG_POP_INT`, `PROLOG_POP_STRING`) and `EPILOG_*` (`EPILOG_NONE`, `EPILOG_PUSH_FP`, `EPILOG_PUSH_INT`, `EPILOG_PUSH_STRING`) to automate stack argument evaluation and return values without boilerplate.
     *   **Channel-based I/O (`enable_io_channels`)**: For platforms supporting numbered I/O channels (Atari-style `#0`–`#7`), define `enable_io_channels` and implement driver routines `open`, `close`, `close_all`, and `xio`.
-    *   See `targets/ac6502/ac6502.inc` / `ac6502_extension.s` or `targets/apple2/apple2_lc.inc` / `apple2_extension_lc.s` for examples.
+    *   See `targets/ac6502/ac6502.inc` / `ac6502_extension.s` or `targets/apple2/apple2.inc` / `apple2_extension.s` for examples.
 
 
 ## License

@@ -192,12 +192,10 @@ dispatch_vectors_l:
         .byte   <(fun_mid_s-1)
         .byte   <(fun_fre-1)
         .byte   <(fun_inkey_s-1)
-.ifdef enable_trig_functions
         .byte   <(fsin-1)
         .byte   <(fcos-1)
         .byte   <(ftan-1)
         .byte   <(fatn-1)
-.endif
 core_dispatch_count = * - dispatch_vectors_l
 .if .definedmacro(extension_vectors_l)
         .res    64 - core_dispatch_count, 0     ; Pad core to $80 when extensions exist
@@ -261,12 +259,10 @@ dispatch_vectors_h:
         .byte   >(fun_mid_s-1)
         .byte   >(fun_fre-1)
         .byte   >(fun_inkey_s-1)
-.ifdef enable_trig_functions
         .byte   >(fsin-1)
         .byte   >(fcos-1)
         .byte   >(ftan-1)
         .byte   >(fatn-1)
-.endif
 .if .definedmacro(extension_vectors_h)
         .res    64 - core_dispatch_count, 0     ; Pad core to $80 when extensions exist
         extension_vectors_h
@@ -293,10 +289,8 @@ dispatch_flags:
         .byte   (PROLOG_POP_INT | EPILOG_PUSH_STRING) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)    ; LEFT$, RIGHT$
         .byte   (PROLOG_POP_INT | EPILOG_PUSH_INT) | ((PROLOG_POP_INT | EPILOG_PUSH_STRING) << 4)       ; USR, MID$
         .byte   (PROLOG_NONE | EPILOG_PUSH_INT) | ((PROLOG_NONE | EPILOG_PUSH_STRING) << 4)             ; FRE, INKEY$
-.ifdef enable_trig_functions
         .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)              ; SIN, COS
         .byte   (PROLOG_POP_FP | EPILOG_PUSH_FP) | ((PROLOG_POP_FP | EPILOG_PUSH_FP) << 4)              ; TAN, ATN
-.endif
 .if .definedmacro(extension_flags)
         .res    (64 - core_dispatch_count) / 2, 0                                                       ; Pad core to $80 when extensions exist
         extension_flags

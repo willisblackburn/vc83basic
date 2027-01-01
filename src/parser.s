@@ -470,9 +470,7 @@ pvm_primary_expression:
         BRANCH_IF_RANGE TOK_LEFT_S, 3, pvm_fun_2    ; 2-arg functions ($6E..$70: LEFT$, RIGHT$, USR)
         BRANCH_IF TOK_MID_S, pvm_fun_3              ; 3-arg function ($71: MID$)
         BRANCH_IF_RANGE TOK_FRE, 2, pvm_fun_0       ; 0-arg functions ($72..$73: FRE, INKEY$)
-.ifdef enable_trig_functions
         BRANCH_IF_RANGE TOK_SIN, 4, pvm_fun_1       ; 1-arg functions ($74..$77: SIN..ATN)
-.endif
         invoke_if_defined extension_pvm_functions
         BRANCH_IF TOK_NUM, @done
         MATCH TOK_STRING
