@@ -69,10 +69,9 @@ exec_input:
 @string:
         ldax    #buffer
         ldy     buffer_pos
-        jsr     read_string
+        jsr     read_string             ; Allocates string and sets S0 = string_ptr
         bcs     @format_error
         sty     buffer_pos              ; Update buffer_pos to next read position
-        mvax    string_ptr, S0          ; S0 = string header pointer
         jmp     @assign
 
 @format_error:

@@ -46,7 +46,7 @@ exec_list:
         jsr     @parse_end_line         ; Optional numeric end line
 
 @open_file:
-        jsr     pop_string_s0           ; Restore filename into S0 (length in (BC))
+        jsr     pop_string_src          ; Restore filename into src_ptr, length in A (and (BC))
         jsr     list_open               ; Open destination file on channel 7
         bcc     @next_line
         jmp     raise_io_error

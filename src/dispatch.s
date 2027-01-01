@@ -119,7 +119,7 @@ get_dispatch_flags:
 dispatch_prologs:
         .word   pop_fp0-1
         .word   pop_int_fp0-1
-        .word   pop_string_s0-1
+        .word   pop_string_src-1
 
 epilog_set_int_fp0:
         jsr     int_to_fp

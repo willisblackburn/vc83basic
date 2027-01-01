@@ -541,17 +541,21 @@ _shrink:
 
 ; string.s
 
-_load_s0:
-.export _load_s0
-        stx     B                       ; Move argument in AX to AY
-        ldy     B
-        jmp     load_s0
+_deref_s0_src:
+.export _deref_s0_src
+        jmp     deref_s0_src
 
-_load_s1:
-.export _load_s1
+_deref_src:
+.export _deref_src
         stx     B                       ; Move argument in AX to AY
         ldy     B
-        jmp     load_s1
+        jmp     deref_src
+
+_deref_dst:
+.export _deref_dst
+        stx     B                       ; Move argument in AX to AY
+        ldy     B
+        jmp     deref_dst
 
 _read_string:
 .export _read_string

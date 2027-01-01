@@ -36,8 +36,8 @@ exec_open:
         tsx
         sta     $101,x                  ; Replace default mode on stack
 @no_mode:
-        jsr     pop_string_s0           ; Pop filename into S0 (checks string type)
-        pla                             ; Mode in A
+        jsr     pop_string_src          ; Pop filename into src_ptr, A = length (checks string type)
+        plx                             ; Mode in X
         jsr     open_channel
         bcs     @open_err
         rts
@@ -48,22 +48,48 @@ exec_open:
 @open_err:
         raise   ERR_IO_ERROR
 
+; Opens channel 7 if currently unused ($02E0 bit 7 clear), failing with C=1 if busy.
+; src_ptr = filename string, A = length, X = open mode
+open_channel_7:
+        bit     $02E0                   ; IOCB 7 device byte (bit 7 = open)
+        bmi     @busy                   ; Already open -> fail without closing
+        ldy     #7                      ; Channel 7
+        bne     open_channel_y          ; Unconditional
+@busy:
+        sec
+        rts
+
+; Unconditionally closes channel 7, sets channel = 7, and opens filename on channel 7.
+; src_ptr = filename string, A = length, X = open mode
+reopen_channel_7:
+        pha                             ; Save filename length across API_CLOSE
+        phx                             ; Save open mode across API_CLOSE
+        lda     #7
+        sta     channel
+        jsr     API_CLOSE               ; Close channel 7 in case already open
+        plx                             ; Restore open mode
+        pla                             ; Restore filename length
+; Fall through
+
 ; Opens a channel using OS API_OPEN ($E006).
-; S0 = filename string, length in (BC)
-; A = open mode
-; channel = channel index (0..7)
+; src_ptr = filename string, A = length, X = open mode, channel = channel index (0..7)
 open_channel:
-        sta     arg1                    ; Mode in arg1
-        ldy     #0
-        lda     (BC), y                 ; Length
-        sta     path_len                ; Length in path_len
-        lda     S0
-        sta     path_ptr                ; String ptr low
-        lda     S0+1
-        sta     path_ptr+1              ; String ptr high
+        pha                             ; Save filename length
         lda     channel
         and     #$07                    ; Channel 0..7
-        jsr     API_OPEN
+        tay                             ; Channel index in Y
+        pla                             ; Restore filename length
+open_channel_y:
+        stx     arg1                    ; Mode in arg1
+        jsr     set_path_from_src       ; path_len = A, path_ptr = src_ptr (Y SAFE)
+        tya                             ; Channel index in A
+        jmp     API_OPEN
+
+; Sets OS path_ptr = src_ptr and path_len = A.
+; Y SAFE
+set_path_from_src:
+        sta     path_len                ; Length in path_len
+        mvax    src_ptr, path_ptr       ; String ptr
         rts
 
 ; CLOSE [#channel]
@@ -113,15 +139,14 @@ ext_io_err:
 ; MOUNT path$
 ; UMOUNT path$
 ; Forwards DEVCTL_MOUNT ($03) or DEVCTL_UMOUNT ($04) to OS API_DEVCTL ($E003).
-; PROLOG_POP_STRING pops path$ into S0 with length in A.
+; PROLOG_POP_STRING pops path$ into src_ptr with length in A.
 ; ===========================================================================
 exec_mount:
         ldy     #DEVCTL_MOUNT           ; DEVCTL_MOUNT ($03)
         .byte   $2C                     ; BIT abs skips next 2-byte ldy
 exec_umount:
         ldy     #DEVCTL_UMOUNT          ; DEVCTL_UMOUNT ($04)
-        sta     path_len                ; Store path length
-        mvax    S0, path_ptr            ; Store path pointer
+        jsr     set_path_from_src       ; Store path_len = A, path_ptr = src_ptr (Y SAFE)
         tya                             ; DEVCTL command code in A
         jsr     API_DEVCTL              ; Invoke OS DEVCTL ($E003)
         bcs     ext_io_err              ; Raise I/O error if carry set
@@ -129,28 +154,19 @@ exec_umount:
 
 ; DIR [{path}]
 exec_dir:
-        stz     path_len                ; Default to empty path ("", assumes "A:")
         jsr     peek_byte
-        beq     @check_channel          ; No argument: use empty path
-        jsr     evaluate_expression
-        jsr     push_pending
-        jsr     pop_string_s0           ; Pop path into S0, length in A
-        sta     path_len
-        mvax    S0, path_ptr
-@check_channel:
-        ; Check if Channel 7 is open by inspecting IOCB 7 ($02E0)
-        lda     $02E0                   ; IOCB 7 device byte
-        bpl     @channel_available
-        jmp     raise_io_error          ; Already open: fail without closing channel 7
-@channel_available:
-        lda     #OPEN_DIRECTORY
-        sta     arg1
-        lda     #7                      ; Channel 7
-        jsr     API_OPEN
+        beq     @open_dir               ; No argument: A = 0 (empty path, assumes "A:")
+        jsr     evaluate_expression     ; Z=1 if TYPE_NUMBER
+        beq     @dir_type_err
+        jsr     deref_s0_src            ; src_ptr = path data, A = length
+@open_dir:
+        ldx     #OPEN_DIRECTORY
+        jsr     open_channel_7
         bcc     @dir_read_loop
-
-        ; Open failed: fail immediately without closing channel 7
         jmp     raise_io_error
+
+@dir_type_err:
+        jmp     raise_type_mismatch
 
 @dir_read_loop:
         lda     #<dir_record
@@ -257,13 +273,11 @@ exec_status:
 ; ===========================================================================
 ; SOURCE string
 ; Opens string as channel 7 for read and sets default_channel to 7.
+; PROLOG_POP_STRING pops filename into src_ptr with length in A.
 ; ===========================================================================
 exec_source:
-        lda     #7                      ; Channel 7 is reserved for SOURCE
-        sta     channel
-        jsr     API_CLOSE               ; Close channel 7 in case already open
-        lda     #OPEN_READ              ; Open mode: read
-        jsr     open_channel
+        ldx     #OPEN_READ              ; Open mode: read
+        jsr     reopen_channel_7        ; Close ch7 if open, set channel = 7, open path
         bcs     @fail                   ; If open failed then raise error
         lda     #7
         sta     default_channel         ; Direct subsequent input to channel 7
@@ -954,24 +968,16 @@ set_dst_addr_from_fp0:
 ; ===========================================================================
 ; EXEC path
 ; Calls OS API_EXEC ($E000) to load and execute a binary program.
-; PROLOG_POP_STRING pops path into S0 with length in A.
+; PROLOG_POP_STRING pops path into src_ptr with length in A.
 ; ===========================================================================
 exec_exec:
-        sta     path_len                ; Store path length
-        mvax    S0, path_ptr            ; Store path pointer
+        jsr     set_path_from_src       ; Store path_len = A, path_ptr = src_ptr
         jsr     API_EXEC                ; Load and execute (only returns on error)
 io_error:
         jmp     raise_io_error
 
 io_range_err:
         jmp     raise_out_of_range
-
-eval_next_string_arg:
-        inc     line_pos                ; Skip TOK_COMMA
-        jsr     evaluate_expression     ; Evaluate string expression -> S0
-        lda     expr_type               ; Verify expression is a string
-        beq     io_type_mismatch
-        rts
 
 eval_next_int_arg:
         inc     line_pos                ; Skip TOK_COMMA
@@ -1188,23 +1194,21 @@ fun_le:
         lda     #0                      ; Endian flag: 0 = little-endian
 le_be_common:
         pha                             ; Save endian flag
-        jsr     evaluate_expression     ; Evaluate s$
-        lda     expr_type
+        jsr     evaluate_expression     ; Evaluate s$ (Z=1 if TYPE_NUMBER)
         beq     @type_err               ; Must be a string
         jsr     peek_byte
         cmp     #TOK_COMMA              ; 3-argument form?
         beq     @three_args
 
         ; 1-argument form: whole string (must be 1..4 bytes)
-        lday    S0
-        jsr     load_s0                 ; S0 = data ptr, A = strlen
+        jsr     deref_s0_src            ; src_ptr = data ptr, A = strlen
         jsr     require_width_1_to_4    ; Verify 1 <= len <= 4
         sta     D                       ; D = len
         stz     E                       ; E = 0-based offset = 0
         bra     @unpack
 
 @three_args:
-        jsr     push_string_s0          ; Push s$ on value stack (GC safe)
+        jsr     push_string             ; Push s$ on value stack (GC safe)
         jsr     eval_next_byte_arg      ; Skip comma, evaluate 1-based pos (0..255)
         sec
         sbc     #1                      ; Convert to 0-based offset
@@ -1213,7 +1217,7 @@ le_be_common:
         jsr     eval_next_byte_arg      ; Skip comma, evaluate len
         jsr     require_width_1_to_4    ; Verify 1 <= len <= 4
         sta     D                       ; D = len
-        jsr     pop_string_s0           ; Pop relocated s$: S0 = data ptr, A = strlen
+        jsr     pop_string_src          ; Pop relocated s$: src_ptr = data ptr, A = strlen
         sta     arg1                    ; Save strlen
         pla                             ; Recover 0-based offset
         sta     E                       ; E = 0-based offset
@@ -1235,7 +1239,7 @@ le_be_common:
         bne     @be_loop_init
         ldx     #0
 @le_loop:
-        lda     (S0),y
+        lda     (src_ptr),y
         sta     FP0t,x
         iny
         inx
@@ -1247,7 +1251,7 @@ le_be_common:
         ldx     D
 @be_loop:
         dex
-        lda     (S0),y
+        lda     (src_ptr),y
         sta     FP0t,x
         iny
         cpx     #0

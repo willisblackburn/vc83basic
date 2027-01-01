@@ -7,7 +7,7 @@ fun_abs:
         rts
 
 fun_adr:
-        ldax    S0
+        ldax    src_ptr
         rts
 
 fun_asc:
@@ -16,14 +16,13 @@ fun_asc:
         jsr     peek_byte               ; Optional pos argument present?
         cmp     #TOK_COMMA
         beq     @has_pos
-        lday    S0                      ; Load string data ptr -> S0, length -> A
-        jsr     load_s0
+        jsr     deref_s0_src            ; Dereference S0 -> src_ptr, length -> A
         sta     D                       ; Save length in D
         lda     #0                      ; Default offset = 0 (1-based pos 1)
         beq     @check_bounds           ; Unconditional
 
 @has_pos:
-        jsr     push_string_s0          ; Push s$ on value stack (GC safe)
+        jsr     push_string             ; Push s$ on value stack (GC safe)
         inc     line_pos                ; Skip comma
         jsr     evaluate_numeric_expression ; Evaluate pos -> FP0 (must be numeric)
         jsr     truncate_fp_to_int      ; pos in AX (1-based)
@@ -33,14 +32,14 @@ fun_asc:
         sbc     #1                      ; Convert 1-based to 0-based (0..254)
         bcc     @out_of_range           ; Reject pos = 0
         pha                             ; Save 0-based offset
-        jsr     pop_string_s0           ; Pop relocated s$: S0 = data ptr, A = len
+        jsr     pop_string_src          ; Pop relocated s$: src_ptr = data ptr, A = len
         sta     D                       ; Save length in D
         pla                             ; Recover 0-based offset
 @check_bounds:
         cmp     D                       ; offset < len?
         bcs     @out_of_range
         tay                             ; Offset in Y
-        lda     (S0),y                  ; Get byte at offset Y
+        lda     (src_ptr),y             ; Get byte at offset Y
         ldx     #0                      ; Zero-extend to 16 bits
         rts
 
@@ -97,7 +96,7 @@ fun_mid_s:
         sbc     #1                      ; Subtract 1 to make it 0-based; carry is already set
         bmi     fun_mid_out_of_range    ; Fail if that made it negative (i.e., don't allow starting position to be 0)
         pha                             ; Push starting position on stack
-        jsr     fun_mid_s_pop_string    ; String length in E and requested length <= string length in D
+        jsr     fun_mid_s_peek_string   ; String length in E and requested length <= string length in D
         pla                             ; Starting position in A
         cmp     E                       ; Compare to string length
         bcc     @less                   ; Starting position < string length; okay
@@ -123,8 +122,10 @@ fun_mid_s:
 fun_mid_s_finish:
         sta     E                       ; Starting position in E
         lda     D
-        jsr     string_alloc_for_copy
-        ldax    S0                      ; Copy source is S0 + E
+        jsr     string_alloc_for_copy   ; Allocate result; source string stays rooted on stack
+        jsr     pop_string_src          ; Pop relocated source string into src_ptr
+        ldy     D                       ; Reload copy length (pop_string_src clobbers Y)
+        ldax    src_ptr                 ; Copy source is src_ptr + E
         clc
         adc     E
         bcc     @skip_src_inx
@@ -138,11 +139,13 @@ fun_left_right_prep:
 
 ; Fall through
 
-; Go get the string, set E to its length, and also return length in A.
-; D contains the requested length; limit it to the string length.
+; Peek the string on top of the expression stack without popping it so it stays
+; rooted across string_alloc_for_copy. Sets E to its length, returns length in A,
+; and clamps D to the string length.
 
-fun_mid_s_pop_string:
-        jsr     pop_string_s0
+fun_mid_s_peek_string:
+        jsr     peek_string             ; Peek header in AY (source stays rooted on stack)
+        jsr     deref_src               ; A = length (do not trust src_ptr across alloc)
         sta     E
         cmp     D                       ; Compare string length to requested length
         bcs     @ok                     ; String length >= requested length; okay
@@ -206,7 +209,7 @@ fun_val:
         sta     buffer,y                ; Null-terminate buffer[len]
         beq     @check_empty            ; Unconditional since A=0
 @loop:
-        lda     (S0),y
+        lda     (src_ptr),y
         sta     buffer,y
 @check_empty:
         dey

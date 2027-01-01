@@ -1,0 +1,17 @@
+# Tasks
+
+## 1. Core String Dereference and Stack Helpers (`src/`)
+
+- [x] 1.1 Replace `load_s1`/`load_s0`/`load_s` in `src/string.s` with `deref_s0_src` (`S0 -> src_ptr`), `deref_src` (`AY -> src_ptr`), `deref_dst` (`AY -> dst_ptr`), and `deref` (keeping `BC = header` and `A = length`, `0` for `NULL`), simplify `string_alloc_for_copy` to call `deref_dst`, and move `mvax string_ptr, S0` into the end of `read_string` (removing duplicates from `src/input.s` and `src/read.s`). Verify syntax and symbol consistency across `src/`.
+- [x] 1.2 Update `src/expression.s` and `src/dispatch.s`: remove unused `push_string` (`mvax string_ptr, S0`), rename `push_string_s0` to `push_string` and `pop_string_s0` to `pop_string_src` (wired to `PROLOG_POP_STRING`), refactor `op_concat` to copy LHS then RHS directly via `src_ptr`/`dst_ptr`/`copy_a`, and refactor `compare_string_values` to compare `(src_ptr),y` against `(dst_ptr),y`. Verify `src/expression.s` and `src/dispatch.s` have no remaining dereferenced `S0`/`S1` references.
+- [x] 1.3 Update `src/functions.s` (`fun_adr`, `fun_asc`, `fun_val`, `fun_mid_s_finish`, `fun_mid_s_peek_string`), `src/print.s` (`print_string`/`print_src`), `src/main.s` (`print_src`), `src/list.s` (`pop_string_src`), and `src/name.s` (`imul_16` using `FPX`/`FPX+2` directly instead of `S0`/`S1`) to match the new conventions, and update unit tests (`tests/c_wrappers.s`, `tests/test.h`, `tests/string_test.c`) to test `deref_s0_src`, `deref_src`, and `deref_dst` (including `NULL` and 255-byte cases). Verify `make -C submodules/vc83basic test` passes all unit tests.
+
+## 2. VC83 Target Cleanup (`targets/vc83_serial/`)
+
+- [x] 2.1 Update `targets/vc83_serial/vc83_port_io.s`: switch `pack_arg_list`, `alloc_copy_s0`, `fun_spi_s`, and `fun_i2c_s` to `push_string`/`pop_string_src`/`deref_s0_src`/`src_ptr`/`copy_a`, add `set_io_buffer_string_ptr` fallthrough into `set_io_buffer_src`, and switch `fun_i2c_s` allocations from `string_alloc_for_copy` to `string_alloc`. Verify `basic_vc83_serial` assembles cleanly.
+- [x] 2.2 Update `targets/vc83_serial/vc83_serial_extension.s` and `targets/vc83_serial/vc83_serial_io.s`: remove unused `eval_next_string_arg`, replace `exec_dir`'s redundant `push_pending`/`pop_string` with a direct `expr_type` check + `deref_s0_src`, switch `fun_le`/`fun_be`/`exec_mount`/`exec_umount`/`exec_exec`/`exec_open`/`open_channel`/`save`/`load` to `src_ptr`, and unify channel-7 path-open setup across `open_channel`, `save`, and `load` using `A = length` instead of `(BC),y`. Verify `make -C submodules/vc83basic build/basic_vc83_serial` succeeds and compare code size against the prior baseline (`$302E` / 12,334 bytes).
+
+## 3. Other Targets and Integration Verification
+
+- [x] 3.1 Update `targets/ac6502/ac6502_io.s`, `targets/atari/atari_extension.s`, `targets/atari/atari_io.s`, `targets/sim6502/sim6502_extension.s`, and `targets/sim6502/sim6502_io.s` to use `pop_string_src` and `(src_ptr),y` (verifying `targets/apple2/apple2_io.s` remains compatible via `BC`). Verify `make -C submodules/vc83basic all test` builds every target and passes all tests.
+- [x] 3.2 Rebuild `BASIC.PRG` and `flash.img` via `make basic flash-img` from the top-level repo, run `demos/wave_stream.bas` (exercising `OPEN`, `MOUNT`, `SOURCE`, `RIGHT$`, `&`, `STR$`, `HEX$`, `INKEY$`, GC compaction) in `vc83_sim`, and verify zero screen corruption and clean execution.

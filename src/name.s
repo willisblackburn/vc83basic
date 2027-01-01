@@ -432,31 +432,31 @@ copy_name:
 
 ; Multiply the 16-bit operand in array_element_size with the 16-bit operand in AX. Returns the result in AX.
 ; Returns carry clear on success or carry set if the result overflowed.
-; Y SAFE, BC SAFE, DE SAFE (but uses S0 and S1)
+; Y SAFE, BC SAFE, DE SAFE (uses FPX as scratch space)
 
 imul_16:
-        stax    S1                      ; Hold operand in S1
+        stax    FPX+2                   ; Hold operand in FPX+2
         ldx     #16                     ; Number of shift operations
-        mva     #0, S0                  ; Accumulate product in S0
-        sta     S0+1
+        mva     #0, FPX                 ; Accumulate product in FPX
+        sta     FPX+1
 @next:
-        asl     S0
-        rol     S0+1
+        asl     FPX
+        rol     FPX+1
         bcs     @overflow               ; Product overflowed
-        asl     S1
-        rol     S1+1
+        asl     FPX+2
+        rol     FPX+3
         bcc     @skip_add
         clc
-        lda     S0
+        lda     FPX
         adc     array_element_size
-        sta     S0
-        lda     S0+1
+        sta     FPX
+        lda     FPX+1
         adc     array_element_size+1
-        sta     S0+1
+        sta     FPX+1
 @skip_add:
         dex
         bne     @next
-        ldax    S0
+        ldax    FPX
 @overflow:
         rts
 

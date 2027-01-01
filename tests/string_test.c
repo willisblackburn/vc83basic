@@ -16,28 +16,46 @@ void add_string_variable_with_name(const char* name, const String* value) {
     ASSERT_EQ(err, 0);
 }
 
-void test_load_s(void) {
+void test_deref(void) {
 
     const String s = { 5, { 'H', 'E', 'L', 'L', 'O' }};
     char length;
 
     PRINT_TEST_NAME();
 
-    S0 = NULL;
-    S1 = NULL;
+    src_ptr = NULL;
+    dst_ptr = NULL;
+    S0 = 0;
 
-    length = load_s0(&s);
-    ASSERT_PTR_EQ(S0, &s.data);
+    length = deref_src(&s);
+    ASSERT_PTR_EQ(src_ptr, &s.data);
+    ASSERT_PTR_EQ(BC, &s);
     ASSERT_EQ(length, s.length);
-    ASSERT_NULL(S1);
+    ASSERT_NULL(dst_ptr);
 
-    length = load_s1(&s);
-    ASSERT_PTR_EQ(S1, &s.data);
+    length = deref_dst(&s);
+    ASSERT_PTR_EQ(dst_ptr, &s.data);
+    ASSERT_PTR_EQ(BC, &s);
     ASSERT_EQ(length, s.length);
 
-    // Test the null case
+    src_ptr = NULL;
+    S0 = (int)&s;
+    length = deref_s0_src();
+    ASSERT_PTR_EQ(src_ptr, &s.data);
+    ASSERT_PTR_EQ(S0, &s);
+    ASSERT_PTR_EQ(BC, &s);
+    ASSERT_EQ(length, s.length);
 
-    length = load_s0(NULL);
+    // Test the null cases
+
+    length = deref_src(NULL);
+    ASSERT_EQ(length, 0);
+
+    length = deref_dst(NULL);
+    ASSERT_EQ(length, 0);
+
+    S0 = 0;
+    length = deref_s0_src();
     ASSERT_EQ(length, 0);
 }
 
@@ -292,10 +310,12 @@ void test_compact_with_expression(void) {
     hello = string_alloc(5);
     ASSERT_EQ(err, 0);
     memcpy(hello->data, "HELLO", 5);
+    S0 = (int)hello;
     push_string();
     world = string_alloc(5);
     ASSERT_EQ(err, 0);
     memcpy(world->data, "WORLD", 5);
+    S0 = (int)world;
     push_string();
 
     // Pre-compact, there are three strings with 30 bytes total plus 9 bytes overhead
@@ -390,14 +410,21 @@ void test_string_255(void) {
     ASSERT_EQ(s->length, 255);
     ASSERT_PTR_EQ(s, string_ptr);
 
-    // Load 255-byte string into S0 and S1
-    len = load_s0(s);
+    // Dereference 255-byte string into src_ptr and dst_ptr
+    len = deref_src(s);
     ASSERT_EQ(len, 255);
-    ASSERT_PTR_EQ(S0, s->data);
+    ASSERT_PTR_EQ(src_ptr, s->data);
 
-    len = load_s1(s);
+    len = deref_dst(s);
     ASSERT_EQ(len, 255);
-    ASSERT_PTR_EQ(S1, s->data);
+    ASSERT_PTR_EQ(dst_ptr, s->data);
+
+    S0 = (int)s;
+    src_ptr = NULL;
+    len = deref_s0_src();
+    ASSERT_EQ(len, 255);
+    ASSERT_PTR_EQ(src_ptr, s->data);
+    ASSERT_PTR_EQ(S0, s);
 
     // Read unquoted 255-byte string
     for (i = 0; i < 255; ++i) {
@@ -406,6 +433,7 @@ void test_string_255(void) {
     buffer[255] = '\0';
     read_string(buffer, 0);
     ASSERT_EQ(err, 0);
+    ASSERT_PTR_EQ(S0, string_ptr);
     ASSERT_EQ(string_ptr->length, 255);
     ASSERT_EQ(memcmp(string_ptr->data, buffer, 255), 0);
     ASSERT_EQ(Y, 255);
@@ -420,9 +448,140 @@ void test_string_255(void) {
     ASSERT_EQ(s->length, 255);
 }
 
+static const String* eval_string_expr(const char* expr) {
+    strcpy(buffer, expr);
+    buffer_pos = 0;
+    read_ptr = buffer;
+    line_pos = offsetof(Line, data);
+    parse_pvm(pvm_expression);
+    ASSERT_EQ(err, 0);
+    line_buffer.data[line_pos - offsetof(Line, data)] = 0;
+    line_ptr = &line_buffer;
+    line_pos = offsetof(Line, data);
+    evaluate_expression();
+    ASSERT_EQ(err, 0);
+    return (const String*)S0;
+}
+
+void test_concat_gc(void) {
+    const String* keep;
+    const String* res;
+
+    PRINT_TEST_NAME();
+
+    initialize_program();
+
+    // Reserve a live 10-byte variable so compact has live data to relocate.
+    add_string_variable_with_name("KEEP$", NULL);
+    string_ptr = himem_ptr = (char*)free_ptr + 80;
+
+    keep = string_alloc(10);
+    ASSERT_EQ(err, 0);
+    memcpy(keep->data, "Acid (210)", 10);
+    parse_and_get_name("KEEP$");
+    find_name(variable_name_table_ptr);
+    ASSERT_EQ(err, 0);
+    *((const String**)name_ptr) = keep;
+
+    // Burn heap space with a dead temporary so "HELLO" & "WORLD" fits both operands
+    // (13 + 42 + 8 + 8 = 71 bytes used, 9 bytes free) and op_concat's 13-byte result
+    // allocation is guaranteed to trigger compact() and relocate both operands.
+    string_alloc(39);
+    ASSERT_EQ(err, 0);
+    res = eval_string_expr("\"HELLO\" & \"WORLD\"");
+    ASSERT_EQ(res->length, 10);
+    ASSERT_MEMORY_EQ(res->data, "HELLOWORLD", 10);
+    ASSERT_EQ(stack_pos, PRIMARY_STACK_SIZE);
+
+    // Repeat with STR$(12345) as RHS temporary under compaction.
+    compact();
+    string_alloc(42);
+    ASSERT_EQ(err, 0);
+    res = eval_string_expr("\"     \" & STR$(12345)");
+    ASSERT_EQ(res->length, 10);
+    ASSERT_MEMORY_EQ(res->data, "     12345", 10);
+    ASSERT_EQ(stack_pos, PRIMARY_STACK_SIZE);
+
+    // Verify KEEP$ survived compaction intact.
+    parse_and_get_name("KEEP$");
+    find_name(variable_name_table_ptr);
+    ASSERT_EQ(err, 0);
+    keep = *(const String**)name_ptr;
+    ASSERT_EQ(keep->length, 10);
+    ASSERT_MEMORY_EQ(keep->data, "Acid (210)", 10);
+}
+
+void test_substring_gc(void) {
+    const String* keep;
+    const String* res;
+    int i;
+
+    PRINT_TEST_NAME();
+
+    initialize_program();
+
+    add_string_variable_with_name("KEEP$", NULL);
+    string_ptr = himem_ptr = (char*)free_ptr + 70;
+
+    keep = string_alloc(10);
+    ASSERT_EQ(err, 0);
+    memcpy(keep->data, "Acid (210)", 10);
+    parse_and_get_name("KEEP$");
+    find_name(variable_name_table_ptr);
+    ASSERT_EQ(err, 0);
+    *((const String**)name_ptr) = keep;
+
+    // LEFT$ triggering compaction (13 + 42 + 11 = 66 used, 4 free -> 7-byte result compacts)
+    string_alloc(39);
+    ASSERT_EQ(err, 0);
+    res = eval_string_expr("LEFT$(\"ABCDEFGH\", 4)");
+    ASSERT_EQ(res->length, 4);
+    ASSERT_MEMORY_EQ(res->data, "ABCD", 4);
+    ASSERT_EQ(stack_pos, PRIMARY_STACK_SIZE);
+
+    // RIGHT$ triggering compaction
+    compact();
+    string_alloc(39);
+    ASSERT_EQ(err, 0);
+    res = eval_string_expr("RIGHT$(\"ABCDEFGH\", 4)");
+    ASSERT_EQ(res->length, 4);
+    ASSERT_MEMORY_EQ(res->data, "EFGH", 4);
+    ASSERT_EQ(stack_pos, PRIMARY_STACK_SIZE);
+
+    // MID$ triggering compaction
+    compact();
+    string_alloc(39);
+    ASSERT_EQ(err, 0);
+    res = eval_string_expr("MID$(\"ABCDEFGH\", 3, 4)");
+    ASSERT_EQ(res->length, 4);
+    ASSERT_MEMORY_EQ(res->data, "CDEF", 4);
+    ASSERT_EQ(stack_pos, PRIMARY_STACK_SIZE);
+
+    // Repeated nested RIGHT$("     " & STR$(27269), 6) forcing many compactions
+    for (i = 0; i < 20; ++i) {
+        res = eval_string_expr("RIGHT$(\"     \" & STR$(27269), 6)");
+        ASSERT_EQ(res->length, 6);
+        ASSERT_MEMORY_EQ(res->data, " 27269", 6);
+        ASSERT_EQ(stack_pos, PRIMARY_STACK_SIZE);
+    }
+
+    // Type mismatch on numeric source argument
+    strcpy(buffer, "LEFT$(123, 2)");
+    buffer_pos = 0;
+    read_ptr = buffer;
+    line_pos = offsetof(Line, data);
+    parse_pvm(pvm_expression);
+    ASSERT_EQ(err, 0);
+    line_buffer.data[line_pos - offsetof(Line, data)] = 0;
+    line_ptr = &line_buffer;
+    line_pos = offsetof(Line, data);
+    evaluate_expression();
+    ASSERT_EQ(err, ERR_TYPE_MISMATCH);
+}
+
 int main(void) {
     initialize_target();
-    test_load_s();
+    test_deref();
     test_string_alloc();
     test_read_string();
     test_compact();
@@ -430,5 +589,7 @@ int main(void) {
     test_string_alloc_retry();
     test_compact_with_expression();
     test_string_255();
+    test_concat_gc();
+    test_substring_gc();
     return 0;
 }

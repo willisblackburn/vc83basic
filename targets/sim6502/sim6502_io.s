@@ -25,17 +25,17 @@ list_file_open:   .res 1
 
 .code
 
-; Copies string currently described in S0 (length in BC) to buffer with a null terminator.
+; Copies string currently described in src_ptr (length in BC) to buffer with a null terminator.
 
-copy_s0_to_buffer_nul:
+copy_src_to_buffer_nul:
         ldy     #0
-        lda     (BC),y                  ; Length byte of string in S0
+        lda     (BC),y                  ; Length byte of string in src_ptr
         tay
         beq     @empty
         tax                             ; Length in X
         ldy     #0
 @loop:
-        lda     (S0),y
+        lda     (src_ptr),y
         sta     buffer,y
         iny
         dex
@@ -275,10 +275,10 @@ tab:
         rts
 
 ; Saves program memory to file.
-; S0 = filename string
+; src_ptr = filename string
 
 save:
-        jsr     copy_s0_to_buffer_nul
+        jsr     copy_src_to_buffer_nul
         ldax    #buffer
         jsr     pushax                  ; Filename
         lda     #(O_WRONLY | O_CREAT | O_TRUNC)
@@ -323,10 +323,10 @@ save:
         rts
 
 ; Loads program memory from file.
-; S0 = filename string
+; src_ptr = filename string
 
 load:
-        jsr     copy_s0_to_buffer_nul
+        jsr     copy_src_to_buffer_nul
         ldax    #buffer
         jsr     pushax                  ; Filename
         lda     #O_RDONLY
@@ -412,7 +412,7 @@ xio:
         rts
 
 ; Opens channel 7 for writing a program listing to file.
-; S0 = filename string, length in (BC)
+; src_ptr = filename string, length in (BC)
 ; Returns carry clear on success, carry set on error.
 
 list_open:
@@ -426,7 +426,7 @@ list_open:
         jsr     _close
 
 @closed:
-        jsr     copy_s0_to_buffer_nul
+        jsr     copy_src_to_buffer_nul
         ldax    #buffer
         jsr     pushax                  ; Filename
         lda     #(O_WRONLY | O_CREAT | O_TRUNC)

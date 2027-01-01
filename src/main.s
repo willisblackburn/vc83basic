@@ -47,7 +47,7 @@ on_raise:
         bmi     handle_error
         lday    #ready_message
         jsr     print_string
-        beq     nl_get_command          ; Unconditional: print_s0 leaves Z=1
+        beq     nl_get_command          ; Unconditional: print_src leaves Z=1
 
 ; Program is running; set line_ptr and line_pos to next statement and execute it.
 ; If the next statement is the end of the line, then go to the next statement. This is the *only* place where we
@@ -82,11 +82,11 @@ handle_error:
         tay
         ldax    #error_message_table
         jsr     lookup_name
-        mvaa    name_ptr, S0
+        mvaa    name_ptr, src_ptr
         sec
         lda     next_name_ptr
         sbc     name_ptr
-        jsr     print_s0
+        jsr     print_src
         ldy     #Line::number+1         ; Print line number if >= 0, else we're in immediate mode
         lda     (line_ptr),y
         bmi     nl_get_command

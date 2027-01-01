@@ -177,8 +177,9 @@ void grow(/* Y */ void* ptr, /* AX */ size_t size);
 void shrink(/* Y */ void* ptr, /* AX */ size_t size);
 
 // string.s
-char load_s0(/* AY */ const String* value);
-char load_s1(/* AY */ const String* value);
+char deref_s0_src(void);
+char deref_src(/* AY */ const String* value);
+char deref_dst(/* AY */ const String* value);
 void read_string(/* AX */ const char* ptr, /* Y */ char pos);
 const String* string_alloc(/* A */ char length);
 void compact(void);

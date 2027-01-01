@@ -60,9 +60,8 @@ exec_read:
 @string:
         ldax    data_line_ptr           ; Point to data line
         ldy     data_line_pos
-        jsr     read_string
+        jsr     read_string             ; Allocates string and sets S0 = string_ptr
         jsr     @post_read
-        mvax    string_ptr, S0          ; S0 = string header pointer
         jmp     @assign
 
 @post_read:

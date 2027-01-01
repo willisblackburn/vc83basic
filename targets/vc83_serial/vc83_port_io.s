@@ -101,7 +101,6 @@ pack_arg_list:
         pha                             ; Stack+1: total_len = 0
 @eval_loop:
         jsr     evaluate_expression     ; Evaluate next arg (number or string)
-        lda     expr_type
         bne     @is_string
         jsr     require_byte_fp0        ; Numeric: validate 0..255 (AX = 0..255)
         jsr     push_int_fp0            ; Re-encode clean FP0 and push onto value stack
@@ -109,9 +108,8 @@ pack_arg_list:
         bra     @add_len
 
 @is_string:
-        jsr     push_string_s0          ; Push string on value stack (GC-safe)
-        lday    S0
-        jsr     load_s0                 ; A = string length (0..255)
+        jsr     push_string             ; Push string on value stack (GC-safe)
+        jsr     deref_s0_src            ; A = string length (0..255)
 @add_len:
         tsx
         clc
@@ -153,7 +151,7 @@ pack_arg_list:
         bra     @next_pop
 
 @pop_string:
-        jsr     pop_string_s0           ; S0 = data ptr, A = string length
+        jsr     pop_string_src          ; src_ptr = data ptr, A = string length
         beq     @next_pop               ; Empty string: nothing to copy
         tay                             ; Save length in Y
         sty     arg2
@@ -165,7 +163,7 @@ pack_arg_list:
         dec     dst_ptr+1
 @copy_str:
         dey
-        lda     (S0),y                  ; Copy string bytes into buffer
+        lda     (src_ptr),y             ; Copy string bytes into buffer
         sta     (dst_ptr),y
         tya
         bne     @copy_str
@@ -223,9 +221,7 @@ do_bus_write:
         pha                             ; Save port
         inc     line_pos                ; Skip comma
         jsr     pack_arg_list           ; Pack mixed byte/string args into string_ptr
-        lday    string_ptr
-        jsr     load_s0                 ; S0 = data ptr, A = total length
-        jsr     set_io_buffer_s0        ; Set io_ptr = S0, io_len = A
+        jsr     set_io_buffer_string_ptr ; Set io_ptr = string_ptr + 1, io_len = total length
         pla                             ; Restore port
         plx                             ; Restore transfer flags
         stx     arg1
@@ -243,10 +239,13 @@ do_bus_write:
 ; Executes a full-duplex SPI exchange or zero-filled dummy-byte read, optionally
 ; preceded by a write phase (out = byte 0..255 or string) with CS held low.
 ; ===========================================================================
-set_io_buffer_s0:
+set_io_buffer_string_ptr:
+        lday    string_ptr
+        jsr     deref_src               ; src_ptr = string_ptr + 1, A = length
+set_io_buffer_src:
         sta     io_len                  ; Set low byte of transfer length
         stz     io_len+1                ; High byte of transfer length = 0
-        mvax    S0, io_ptr              ; Point io_ptr to string data buffer
+        mvax    src_ptr, io_ptr         ; Point io_ptr to string data buffer
         rts
 
 set_io_buffer_byte:
@@ -257,14 +256,11 @@ set_io_buffer_byte:
         rts
 
 alloc_copy_s0:
-        jsr     push_string_s0          ; Push source string on value stack
-        lday    S0
-        jsr     load_s0                 ; A = source string length
+        jsr     push_string             ; Push source string on value stack
+        jsr     deref_s0_src            ; A = source string length
         jsr     string_alloc_for_copy   ; Allocate string (string_ptr), dst_ptr = data
-        jsr     pop_string_s0           ; Pop relocated source string: S0 = data
-        tay                             ; Length in Y
-        ldax    S0                      ; Source data pointer in AX
-        jmp     copy_y_from             ; Copy Y bytes from AX to dst_ptr
+        jsr     pop_string_src          ; Pop relocated source string: src_ptr = data, A = length
+        jmp     copy_a                  ; Copy A bytes from src_ptr to dst_ptr
 
 fun_spi_s:
         jsr     eval_byte_arg           ; Evaluate port (0..15)
@@ -297,7 +293,7 @@ fun_spi_s:
         bra     @push_out_flag
 
 @out_is_string:
-        jsr     push_string_s0          ; Push out$ on value stack (GC safe)
+        jsr     push_string             ; Push out$ on value stack (GC safe)
         lda     #1                      ; Flag: 1 = string
 @push_out_flag:
         pha                             ; Save out type flag
@@ -323,9 +319,9 @@ fun_spi_s:
         bra     @do_phase1
 
 @write_out_str:
-        jsr     pop_string_s0           ; Pop out$: S0 = data ptr, A = length
+        jsr     pop_string_src          ; Pop out$: src_ptr = data ptr, A = length
         beq     @exchange               ; Skip Phase 1 if out$ is empty
-        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = A
+        jsr     set_io_buffer_src       ; io_ptr = src_ptr, io_len = A
 @do_phase1:
         mva     #SPI_WRITE_ONLY | SPI_CS_HOLD, arg1
         tsx
@@ -333,9 +329,7 @@ fun_spi_s:
         jsr     call_spixfer            ; Phase 1: write out and hold CS low
 
 @exchange:
-        lday    string_ptr
-        jsr     load_s0                 ; S0 = string_ptr + 1, A = length
-        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = length
+        jsr     set_io_buffer_string_ptr ; io_ptr = string_ptr + 1, io_len = length
         stz     arg1                    ; Full-duplex exchange, release CS
         pla                             ; Restore port
         jmp     call_spixfer
@@ -358,7 +352,7 @@ fun_i2c_s:
 
         ; 2 arguments: I2C$(port, n)
         jsr     require_byte_fp0        ; Verify n is numeric 0..255
-        jsr     string_alloc_for_copy   ; Allocate RX string at string_ptr
+        jsr     string_alloc            ; Allocate RX string at string_ptr
         bra     @read_phase
 
 @three_args:
@@ -368,18 +362,18 @@ fun_i2c_s:
         jsr     require_byte_fp0        ; Validate out byte (0..255)
         pha                             ; Save out byte
         jsr     eval_next_byte_arg      ; Skip comma, evaluate n (0..255)
-        jsr     string_alloc_for_copy   ; Allocate RX string at string_ptr
+        jsr     string_alloc            ; Allocate RX string at string_ptr
         pla                             ; Restore out byte
         jsr     set_io_buffer_byte      ; Point io_ptr to 1-byte scratch
         bra     @do_write_phase
 
 @out_string:
-        jsr     push_string_s0          ; Push out$ on value stack (GC safe)
+        jsr     push_string             ; Push out$ on value stack (GC safe)
         jsr     eval_next_byte_arg      ; Skip comma, evaluate n (0..255)
-        jsr     string_alloc_for_copy   ; Allocate RX string at string_ptr
-        jsr     pop_string_s0           ; Pop out$: S0 = data ptr, A = length
+        jsr     string_alloc            ; Allocate RX string at string_ptr
+        jsr     pop_string_src          ; Pop out$: src_ptr = data ptr, A = length
         beq     @read_phase             ; Skip write phase if out$ is empty
-        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = A
+        jsr     set_io_buffer_src       ; io_ptr = src_ptr, io_len = A
 @do_write_phase:
         mva     #I2C_NO_STOP, arg1      ; Write out without STOP
         tsx
@@ -387,9 +381,7 @@ fun_i2c_s:
         jsr     call_i2cxfer            ; Phase 1: START + addr+W + out
 
 @read_phase:
-        lday    string_ptr
-        jsr     load_s0                 ; S0 = string_ptr + 1, A = n
-        jsr     set_io_buffer_s0        ; io_ptr = S0, io_len = n
+        jsr     set_io_buffer_string_ptr ; io_ptr = string_ptr + 1, io_len = n
         mva     #I2C_READ, arg1         ; Read n bytes with STOP at end
         pla                             ; Restore port
         jmp     call_i2cxfer

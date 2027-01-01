@@ -19,10 +19,10 @@ exec_open:
         tsx
         sta     $101,x                  ; Replace default mode on stack
 @no_mode:
-        jsr     pop_string_s0           ; Pop filename into S0 (checks string type)
+        jsr     pop_string_src          ; Pop filename into src_ptr (checks string type)
         pla                             ; Mode in A
         sta     open_mode
-        jsr     copy_s0_to_buffer_eol
+        jsr     copy_src_to_buffer_eol
         jsr     get_iocb_index          ; Sets IOCB index in X (0..$70) based on channel
         lda     #<buffer
         sta     ICBAL,x

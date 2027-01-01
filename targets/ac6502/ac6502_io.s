@@ -217,9 +217,9 @@ readline:
 ; Program storage (CompactFlash)
 ; ---------------------------------------------------------------------------
 
-; Copies string currently described in S0 (length in BC) to buffer with a NUL terminator.
+; Copies string currently described in src_ptr (length in BC) to buffer with a NUL terminator.
 
-copy_s0_to_buffer_nul:
+copy_src_to_buffer_nul:
         ldy     #0
         lda     (BC),y                  ; Length byte
         tay
@@ -227,7 +227,7 @@ copy_s0_to_buffer_nul:
         tax                             ; Length in X
         ldy     #0
 @loop:
-        lda     (S0),y
+        lda     (src_ptr),y
         sta     buffer,y
         iny
         dex
@@ -238,10 +238,10 @@ copy_s0_to_buffer_nul:
         rts
 
 ; Saves program memory to file via CompactFlash filesystem.
-; S0 = filename string
+; src_ptr = filename string
 
 save:
-        jsr     copy_s0_to_buffer_nul
+        jsr     copy_src_to_buffer_nul
         lda     #<buffer
         sta     STR_PTR
         lda     #>buffer
@@ -261,10 +261,10 @@ save:
         rts                             ; FsSaveFileAddr returns C=0 on success, C=1 on error
 
 ; Loads program memory from file via CompactFlash filesystem.
-; S0 = filename string
+; src_ptr = filename string
 
 load:
-        jsr     copy_s0_to_buffer_nul
+        jsr     copy_src_to_buffer_nul
         lda     #<buffer
         sta     STR_PTR
         lda     #>buffer

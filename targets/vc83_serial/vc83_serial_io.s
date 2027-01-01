@@ -336,26 +336,10 @@ readline:
         rts
 
 ; Saves program memory to file.
-; S0 = filename string, length in (BC)
+; src_ptr = filename string, A = length
 save:
-        ; Check if Channel 7 is open by inspecting IOCB 7 ($02E0)
-        lda     $02E0
-        bpl     @channel_available
-        sec
-        rts
-@channel_available:
-        ; Open file on channel 7 for write
-        ldy     #0
-        lda     (BC), y                 ; String length
-        sta     path_len
-        lda     S0
-        sta     path_ptr
-        lda     S0+1
-        sta     path_ptr+1
-        lda     #OPEN_CREATE            ; 1
-        sta     arg1
-        lda     #7
-        jsr     API_OPEN
+        ldx     #OPEN_CREATE            ; 1
+        jsr     open_channel_7
         bcc     @open_ok
         rts
 @open_ok:
@@ -385,26 +369,10 @@ save:
         rts
 
 ; Loads program memory from file.
-; S0 = filename string, length in (BC)
+; src_ptr = filename string, A = length, BC = string header
 load:
-        ; Check if Channel 7 is open
-        lda     $02E0
-        bpl     @channel_available
-        sec
-        rts
-@channel_available:
-        ; Open file on channel 7 for read
-        ldy     #0
-        lda     (BC), y
-        sta     path_len
-        lda     S0
-        sta     path_ptr
-        lda     S0+1
-        sta     path_ptr+1
-        lda     #OPEN_READ              ; 0
-        sta     arg1
-        lda     #7
-        jsr     API_OPEN
+        ldx     #OPEN_READ              ; 0
+        jsr     open_channel_7
         bcc     @open_ok
         rts
 @open_ok:
@@ -419,7 +387,7 @@ load:
         tax                             ; X = min(len, 3)
         beq     @no_explicit_dev
 @scan_colon:
-        lda     (S0), y
+        lda     (src_ptr), y
         cmp     #':'
         beq     @has_explicit_dev
         iny
@@ -511,15 +479,11 @@ load:
         rts
 
 ; Opens channel 7 for writing a program listing to file.
-; S0 = filename string, length in (BC)
+; src_ptr = filename string, A = length
 ; Returns carry clear on success, carry set on error.
 list_open:
-        lda     #7                      ; Unconditionally close channel 7 before reusing
-        jsr     API_CLOSE
-        lda     #7
-        sta     channel
-        lda     #OPEN_CREATE            ; Create / overwrite
-        jsr     open_channel            ; Opens filename in S0 / (BC) on channel 7
+        ldx     #OPEN_CREATE            ; Create / overwrite
+        jsr     reopen_channel_7        ; Close ch7 if open, set channel = 7, open path
         bcc     @open_ok
         stz     channel                 ; Restore console channel on open failure
         rts

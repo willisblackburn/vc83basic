@@ -211,27 +211,23 @@ op_concat:
         bne     @type_ok
         jmp     raise_type_mismatch
 @type_ok:
-        jsr     push_string_s0          ; Push right operand for GC safety
-        lday    S0                      ; Right string header
-        jsr     load_s1                 ; Convert to data pointer in S1, A = right length
+        jsr     load_stack_string_ptr   ; X is already stack_pos -> LHS header in AY
+        jsr     deref_src               ; A = left length (leaves S0 intact)
         sta     E
-        ldx     stack_pos               ; Get stack pointer
+        jsr     push_string             ; Push RHS header (S0) for GC safety
+        jsr     deref_s0_src            ; A = right length (handles NULL)
+        clc
+        adc     E                       ; Total length = right + left
+        bcs     expr_out_of_range
+        jsr     string_alloc_for_copy   ; Allocate result; dst_ptr = new string data
+        ldx     stack_pos               ; Peek post-GC LHS header (below RHS on stack)
         lda     stack+.sizeof(Value)+Value::string_value_ptr,x
         ldy     stack+.sizeof(Value)+Value::string_value_ptr+1,x
-        jsr     load_s0                 ; Convert to data pointer in S0, A = left length
-        sta     D
-        clc
-        adc     E                       ; Total length = D + E
-        bcs     expr_out_of_range
-        jsr     string_alloc_for_copy
-        ldax    S0                      ; Copy S0 to dst_ptr
-        ldy     D
-        jsr     copy_y_from
-        ldax    S1                      ; Copy S1
-        ldy     E
-        jsr     copy_y_from
-        lda     #2 * .sizeof(Value)
-        jsr     stack_free              ; Pop both strings from the stack
+        jsr     deref_src               ; src_ptr = relocated LHS data, A = left length
+        jsr     copy_a                  ; Copy LHS to dst_ptr (advances dst_ptr)
+        jsr     pop_string_src          ; Pop post-GC RHS -> src_ptr = RHS data, A = right length
+        jsr     copy_a                  ; Copy RHS to dst_ptr
+        jsr     stack_free_value        ; Pop LHS
         jmp     epilog_set_string
 
 expr_out_of_range:
@@ -320,9 +316,9 @@ compare_num_values:
 
 compare_string_values:
         lday    S0                      ; Right string header pointer
-        jsr     load_s1                 ; Convert to data pointer in S1, A = right string length
+        jsr     deref_dst               ; Convert to data pointer in dst_ptr, A = right string length
         sta     E                       ; Length of second string in E
-        jsr     pop_string_s0           ; Get first string from stack into S0
+        jsr     pop_string_src          ; Get first string from stack into src_ptr
         sta     D                       ; Length of first string in D
         cmp     E                       ; Compare first string length to second
         bcc     @use_first_string_length
@@ -334,8 +330,8 @@ compare_string_values:
         iny
         cpy     B                       ; Out of characters?
         beq     @compare_lengths        ; Yes
-        lda     (S0),y                  ; Compare the next character
-        cmp     (S1),y
+        lda     (src_ptr),y             ; Compare the next character
+        cmp     (dst_ptr),y
         beq     @next_character
         rts                             ; Return with the flags from the comparison
 
@@ -450,27 +446,16 @@ pop_fp0:
         ldy     #>stack                 ; Stack page
         jmp     load_fp0                ; Load value into FP0
 
-; Pushes the string referenced by string_ptr onto the stack. This works because this function is only called after
-; we have generated a new string.
-; DE SAFE
-
 ; Pushes the pending value (FP0 or S0 based on expr_type) onto the value stack.
 push_pending:
         lda     expr_type
         beq     push_fp0
-        bne     push_string_s0
+        bne     push_string
 
-; Pushes the string referenced by string_ptr onto the stack. This works because this function is only called after
-; we have generated a new string.
-; S0 is updated to string_ptr.
+; Pushes the string header in S0 onto the value stack.
 ; DE SAFE
 
 push_string:
-        mvax    string_ptr, S0
-
-; Fall through
-
-push_string_s0:
         jsr     stack_alloc_value
         tay
         lda     #TYPE_STRING            ; Assign the string type
@@ -481,18 +466,30 @@ push_string_s0:
         sta     stack+Value::string_value_ptr+1,y   ; Carry still clear for return
         rts
 
-pop_string_s0:
+pop_string_src:
         jsr     pop_string
-        jmp     load_s0
+        jmp     deref_src
 
 ; Pops the string value from the stack and returns the address in AY.
 ; BC SAFE, DE SAFE
 
 pop_string:
         lda     #TYPE_STRING            ; Make sure it's a string
-        jsr     stack_free_value_with_type          ; Even if it's not a string, load the address unconditionally
-        lda     stack+Value::string_value_ptr,x     ; Return with address in AX
-        ldy     stack+Value::string_value_ptr+1,x   
+        jsr     stack_free_value_with_type
+        bcc     load_stack_string_ptr   ; Unconditional (C=0 from stack_free_value)
+
+; Peeks the string value on top of the stack without popping it so it stays
+; rooted across string allocations. Returns the header address in AY.
+; BC SAFE, DE SAFE
+
+peek_string:
+        ldx     stack_pos
+        lda     #TYPE_STRING            ; Make sure it's a string
+        cmp     stack+Value::type,x
+        bne     raise_type_mismatch
+load_stack_string_ptr:
+        lda     stack+Value::string_value_ptr,x     ; Return with address in AY
+        ldy     stack+Value::string_value_ptr+1,x
         rts
 
 ; Allocate space on the stack by moving the stack pointer down by some number of bytes.
