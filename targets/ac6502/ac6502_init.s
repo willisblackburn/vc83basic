@@ -2,12 +2,12 @@
 ;
 ; SPDX-License-Identifier: MIT
 ;
-; ac6502 BASIC workspace (buffers and interpreter stacks).  All mutable
+; AC6502 BASIC workspace (buffers and interpreter stacks).  All mutable
 ; storage is placed in the BSS segment so __BSS_SIZE__ correctly reflects
 ; how much RAM is consumed before the user program area.  BASIC's
 ; program_ptr is computed from __BSS_RUN__ + __BSS_SIZE__ (see program.s).
 ; 
-; See https://github.com/acwright/6502 for more info
+; See https://github.com/acwright/6502-ACE for more info
 
 .segment "BSS"
 
@@ -24,5 +24,12 @@ line_buffer:    .res BUFFER_SIZE
 
 stack:          .res PRIMARY_STACK_SIZE
 op_stack:       .res OP_STACK_SIZE
+
+; Column the console cursor sits at, maintained by putch_raw.  The video path
+; can read the BIOS cursor (VID_CURSOR_X) directly, but the serial path has no
+; equivalent, so `tab` needs this to find the next tab stop.  Placed after the
+; stacks so it cannot disturb the page alignment `stack` asserts on.
+
+console_column: .res 1
 
 .code
