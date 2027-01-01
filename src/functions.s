@@ -186,7 +186,10 @@ fun_sqr:
         lda     FP0e                    ; Check for 0
         beq     fun_sgn_done            ; Return 0
         jsr     flog                    ; Take logarithm
+        lda     FP0e                    ; LOG(1) is 0, which has no exponent to decrement
+        beq     @exp                    ; Skip decrement if logarithm is 0
         dec     FP0e                    ; Decrement exponent to divide by 2
+@exp:
         jmp     fexp                    ; Raise again
 
 fun_str_s:

@@ -46,6 +46,8 @@ test "PRINT EXP(1)\n" "2.71828182\n"
 
 # SQR
 
+test "PRINT SQR(0)\n" "0\n"
+test "PRINT SQR(1)\n" "1\n"
 test "PRINT SQR(4)\n" "2\n"
 test "PRINT SQR(2)\n" "1.41421355\n"
 
